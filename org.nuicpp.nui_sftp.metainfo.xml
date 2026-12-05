@@ -36,6 +36,20 @@
         </screenshot>
     </screenshots>
     <releases>
+        <release version="1.12.2" date="2026-12-05">
+            <description>
+                <p>What&apos;s Changed</p>
+                <ul>
+                    <li>System Testing &amp; Fix Session Close Issues by @5cript in #310</li>
+                </ul>
+                <p>
+                    
+                    <em>Full Changelog</em>
+                    : v1.12.1…v1.12.2
+                </p>
+            </description>
+            <url type="details">https://github.com/5cript/nui-sftp/releases/tag/v1.12.2</url>
+        </release>
         <release version="1.12.1" date="2026-11-26">
             <description>
                 <p>What&apos;s Changed</p>
