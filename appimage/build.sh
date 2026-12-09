@@ -15,7 +15,11 @@ DOCKER="${DOCKER:-docker}"
 
 cd "${SOURCE_DIR}"
 
-"${DOCKER}" build -t "${IMAGE_TAG}" -f appimage/Dockerfile .
+# --clean rebuilds the builder image from a freshly pulled base instead of reusing cached layers.
+DOCKER_BUILD_OPTIONS=()
+[[ "${1:-}" == --clean ]] && DOCKER_BUILD_OPTIONS=(--pull --no-cache)
+
+"${DOCKER}" build "${DOCKER_BUILD_OPTIONS[@]}" -t "${IMAGE_TAG}" -f appimage/Dockerfile .
 
 mkdir -p build/appimage
 
