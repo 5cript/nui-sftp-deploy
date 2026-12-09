@@ -1,12 +1,14 @@
 import { join } from "node:path";
 import { smokeTest } from "../smoke.mjs";
 import { sleep, waitFor } from "../process.mjs";
-import { cmakeLoopWatcher, remoteBuildSource } from "./linux.mjs";
+import { checkEmscriptenVersion, cmakeLoopWatcher, emscriptenVersionFile, pinnedEmscriptenVersion, remoteBuildSource } from "./linux.mjs";
 
 const vmName = "nui-sftp-win11";
 const virshUri = "qemu:///system";
 const guestRelease = "C:\\nui-sftp-vm\\release";
 const programDirectory = "C:\\Program Files\\nui-sftp";
+const releaseBuildTree = "/c/src/nui-sftp/build/clang_release";
+const installTree = "/c/src/nui-sftp/build/install";
 
 const helper = (config) => join(config.dashboardRoot, "hosts", "windows.sh");
 
@@ -19,6 +21,11 @@ const powerShellOutput = async (context, script, options = {}) => (await powerSh
 
 const msys = (context, script, variables = [], options = {}) =>
     context.run(helper(context.config), ["msys", ...variables], { input: script, env: helperEnvironment(context.config), timeoutMs: 60 * 60 * 1000, ...options });
+
+/**
+ * Last line of an msys script's output; the login shell may print before it.
+ */
+const msysLastLine = async (context, script, options = {}) => (await msys(context, script, [], { quiet: true, ...options })).output.trim().split("\n").at(-1);
 
 const domainState = async (context) => context.capture("virsh", ["-c", virshUri, "domstate", vmName], { allowFailure: true });
 
@@ -98,19 +105,26 @@ const windowsBuild = {
     kind: "auto",
     heavy: true,
     title: "Windows: build",
-    description: "sync-and-build.sh with the tag checkout: rsync to C:\\src\\nui-sftp, Release build in MSYS2 CLANG64, deploy to build\\install.",
+    description: "Removes the guest's Release build tree and install, then sync-and-build.sh with the tag checkout: rsync to C:\\src\\nui-sftp, Release build from scratch in MSYS2 CLANG64, deploy to build\\install.",
     needs: ["win-start", "tag-checkout"],
     run: async (context) => {
         const { config } = context;
         await checkClock(context);
         const source = await remoteBuildSource(context);
+        const pinned = pinnedEmscriptenVersion(source.directory);
+        context.require("emscripten version pinned by the source", pinned !== null, source.directory);
+        const left = await msysLastLine(context, `rm -rf "${releaseBuildTree}" "${installTree}"; ls -d "${releaseBuildTree}" "${installTree}" 2>/dev/null | wc -l`, {
+            timeoutMs: 30 * 60 * 1000,
+        });
+        context.require("previous Release build removed", left === "0", "build/clang_release, build/install");
         await context.run(join(config.windowsScripts, "sync-and-build.sh"), [], {
             env: { NUI_SFTP_SRC: source.directory },
             timeoutMs: 4 * 60 * 60 * 1000,
             watchers: [cmakeLoopWatcher],
         });
-        const guestHead = (await msys(context, "cd /c/src/nui-sftp && git rev-parse HEAD", [], { quiet: true })).output.trim().split("\n").at(-1);
+        const guestHead = await msysLastLine(context, "cd /c/src/nui-sftp && git rev-parse HEAD");
         context.check("guest source at the expected commit", guestHead === source.commit, guestHead);
+        checkEmscriptenVersion(context, pinned, await msysLastLine(context, `cat "${releaseBuildTree}/${emscriptenVersionFile}" 2>/dev/null || true`));
         const exists = await powerShellOutput(context, "Test-Path C:\\src\\nui-sftp\\build\\install\\bin\\nui-sftp.exe");
         context.check("nui-sftp.exe deployed", exists === "True");
     },

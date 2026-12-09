@@ -27,6 +27,32 @@ const remoteBuildSource = async (context) => {
     return { directory: config.tagCheckout, commit: await context.capture("git", ["-C", config.tagCheckout, "rev-parse", `${config.tag}^{commit}`]) };
 };
 
+/**
+ * Version file of the emsdk that Nui fetches into a build tree, relative to the build directory.
+ */
+const emscriptenVersionFile = "_deps/emscripten-src/upstream/emscripten/emscripten-version.txt";
+
+/**
+ * The emscripten version the source pins (Nui's NUI_EMSCRIPTEN_TAG), null when the file or the setting is missing.
+ */
+const pinnedEmscriptenVersion = (sourceDirectory) => {
+    const file = join(sourceDirectory, "dependencies", "Nui", "cmake", "dependencies", "emscripten.cmake");
+    if (!existsSync(file)) {
+        return null;
+    }
+    const match = readFileSync(file, "utf8").match(/set\(NUI_EMSCRIPTEN_TAG "([^"]+)"/);
+    return match ? match[1] : null;
+};
+
+/**
+ * Compares the emsdk a remote build used with the one the source pins. NUI_EMSCRIPTEN_TAG is a cache variable, so a
+ * reused build tree keeps building with the emsdk it was configured with.
+ */
+const checkEmscriptenVersion = (context, pinned, versionFileContent) => {
+    const used = versionFileContent.trim().replaceAll('"', "");
+    context.check("built with the pinned emscripten", used === pinned, `${used || "no emsdk in the build tree"}, pinned ${pinned}`);
+};
+
 const appEnvironment = (context, port) => ({
     NUI_CEF_REMOTE_DEBUGGING_PORT: String(port),
     ...(context.settings.headless ? { NUI_CEF_ARGUMENTS: headlessArguments } : {}),
@@ -131,14 +157,14 @@ const flatpakBuild = {
     kind: "auto",
     heavy: true,
     title: "Flatpak: build",
-    description: "scripts/build_flatpak.sh: builds the manifest like Flathub (tag and frontend from GitHub), exports build/nui-sftp.flatpak.",
+    description: "scripts/build_flatpak.sh --clean: builds the manifest like Flathub (tag and frontend from GitHub) without flatpak-builder's module cache, exports build/nui-sftp.flatpak.",
     needs: ["review"],
     after: ["arch-build"],
     run: async (context) => {
         const { config } = context;
         await checkHeavyJobResources(context);
         const started = new Date().toISOString();
-        await context.run("./scripts/build_flatpak.sh", [], {
+        await context.run("./scripts/build_flatpak.sh", ["--clean"], {
             env: { CMAKE_BUILD_PARALLEL_LEVEL: String(context.settings.buildParallelLevel) },
             timeoutMs: 4 * 60 * 60 * 1000,
             watchers: [cmakeLoopWatcher],
@@ -349,14 +375,14 @@ const appImageBuild = {
     kind: "auto",
     heavy: true,
     title: "AppImage: build",
-    description: "scripts/build_appimage.sh: the tag and the release frontend inside the Ubuntu builder image.",
+    description: "scripts/build_appimage.sh --clean: the tag and the release frontend inside the Ubuntu builder image, rebuilt without docker's layer cache.",
     needs: ["review", "docker"],
     after: ["flatpak-build"],
     run: async (context) => {
         const { config } = context;
         await checkHeavyJobResources(context);
         const started = new Date().toISOString();
-        await context.run("./scripts/build_appimage.sh", [], { timeoutMs: 3 * 60 * 60 * 1000, watchers: [cmakeLoopWatcher] });
+        await context.run("./scripts/build_appimage.sh", ["--clean"], { timeoutMs: 3 * 60 * 60 * 1000, watchers: [cmakeLoopWatcher] });
         context.check("AppImage written", newerThan(appImagePath(config), started), appImagePath(config));
     },
 };
@@ -421,4 +447,4 @@ const appImageSmoke = {
     },
 };
 
-export { appImagePath, reinstallSwappedCopies, installedFlatpaks, remoteBuildSource, archBuild, archSmoke, flatpakBuild, flatpakLint, flatpakConflict, flatpakSmoke, docker, appImageBuild, appImageUpdate, appImageSmoke, cmakeLoopWatcher, foreignFlatpaks };
+export { appImagePath, reinstallSwappedCopies, installedFlatpaks, remoteBuildSource, pinnedEmscriptenVersion, checkEmscriptenVersion, emscriptenVersionFile, archBuild, archSmoke, flatpakBuild, flatpakLint, flatpakConflict, flatpakSmoke, docker, appImageBuild, appImageUpdate, appImageSmoke, cmakeLoopWatcher, foreignFlatpaks };
