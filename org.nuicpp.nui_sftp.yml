@@ -73,8 +73,8 @@ modules:
       - cp -r * /app/frontend
     sources:
       - type: archive
-        url: https://github.com/5cript/nui-sftp/releases/download/v1.12.2/nui-sftp-linux-frontend_1.12.2.tar.gz
-        sha256: b25eb5e0898a44860b23f3492a25e9dd9e69446970a811b7f575561a8171fc67
+        url: https://github.com/5cript/nui-sftp/releases/download/v1.13.0/nui-sftp-linux-frontend_1.13.0.tar.gz
+        sha256: 8fadf905b3a90286f01b88a74cc3fe008d3b0caddeb4a61f38e93d900b1172ec
 
   - name: nui-sftp
     buildsystem: cmake-ninja
@@ -93,10 +93,10 @@ modules:
       arch:
         x86_64:
           config-opts:
-            - -DNUI_CEF_ARCHIVE=/run/build/nui-sftp/cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_linux64_minimal.tar.bz2
+            - -DNUI_CEF_ARCHIVE=/run/build/nui-sftp/cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linux64_minimal.tar.bz2
         aarch64:
           config-opts:
-            - -DNUI_CEF_ARCHIVE=/run/build/nui-sftp/cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_linuxarm64_minimal.tar.bz2
+            - -DNUI_CEF_ARCHIVE=/run/build/nui-sftp/cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linuxarm64_minimal.tar.bz2
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DCMAKE_C_COMPILER=clang
@@ -109,7 +109,7 @@ modules:
       - -DJSON_Diagnostics=ON
       - -DNUI_BROWSER_ENGINE=cef
       - -DNUI_SFTP_FLATPAK=ON
-      - -DFORCED_PROJECT_VERSION=1.12.2
+      - -DFORCED_PROJECT_VERSION=1.13.0
     post-install:
       - OMIT_FRONTEND=true BUILD_DIRECTORY="$(pwd)" ../scripts/deploy.sh
       # Rename the desktop Icon= entry to the reverse-DNS app id used by Flatpak.
@@ -128,8 +128,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/5cript/nui-sftp
-        tag: v1.12.2
-        commit: 7a701336f46f5291a919d55a9b024b8360f73cf0
+        tag: v1.13.0
+        commit: b777c62af596c969c242f53e5059912452e55999
       - type: git
         url: https://github.com/5cript/nui-sftp-deploy
         tag: flatpak/1.1.0_1
@@ -144,12 +144,12 @@ modules:
       - type: file
         only-arches:
           - x86_64
-        url: https://cef-builds.spotifycdn.com/cef_binary_154.0.34%2Bg14c5a08%2Bchromium-154.0.8037.98_linux64_minimal.tar.bz2
-        dest-filename: cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_linux64_minimal.tar.bz2
-        sha256: e87e2c76304372dd28b899ceb6efa4b353f52700594ddc358a8237ec07ec6492
+        url: https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linux64_minimal.tar.bz2
+        dest-filename: cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linux64_minimal.tar.bz2
+        sha256: c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085
       - type: file
         only-arches:
           - aarch64
-        url: https://cef-builds.spotifycdn.com/cef_binary_154.0.34%2Bg14c5a08%2Bchromium-154.0.8037.98_linuxarm64_minimal.tar.bz2
-        dest-filename: cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_linuxarm64_minimal.tar.bz2
-        sha256: 4598b350e5a43519dbb9f1c732e8b184333572da53244ff55cc063003c34c5e4
+        url: https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linuxarm64_minimal.tar.bz2
+        dest-filename: cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linuxarm64_minimal.tar.bz2
+        sha256: db98ffce22dc76d5cadc4a5ca3df0b861a17515d597d05112c7966511352e405
