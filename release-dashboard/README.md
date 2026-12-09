@@ -78,6 +78,15 @@ Heavy jobs (makepkg, flatpak build, AppImage build, Windows VM build) never over
 next to them. The Windows VM only starts after the local builds and is shut down again if it was off; the Mac goes back
 to sleep if it was asleep and nobody used it in the last two minutes.
 
+## Clean builds
+
+Every target builds from scratch: a reused build tree would test a toolchain the release does not pin (Nui's
+`NUI_EMSCRIPTEN_TAG` is a CMake cache variable, an old tree keeps its emsdk). The Arch package builds in a new
+directory, the Mac and the Windows VM remove `build/clang_release` and `build/install` before syncing, the Flatpak builds
+without flatpak-builder's module cache (`build_flatpak.sh --clean`) and the AppImage builder image is rebuilt from a
+freshly pulled base (`build_appimage.sh --clean`). Downloads (sources, CEF) stay cached, they are checked against their
+hashes. The Mac and Windows builds also check that the emsdk in the build tree is the version the tag pins.
+
 ## Sanity checks
 
 Besides the per-target checks (About shows the version, connect, remote files listed, exit code 0, no coredumps or

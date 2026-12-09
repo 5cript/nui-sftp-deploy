@@ -3,11 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { smokeTest } from "../smoke.mjs";
 import { sleep } from "../process.mjs";
-import { cmakeLoopWatcher, remoteBuildSource } from "./linux.mjs";
+import { checkEmscriptenVersion, cmakeLoopWatcher, emscriptenVersionFile, pinnedEmscriptenVersion, remoteBuildSource } from "./linux.mjs";
 
 const testState = "$HOME/nui-release-test-state";
 const testLog = "/tmp/nui-sftp-release-test.log";
 const tunnelPort = 15000;
+const releaseBuildTree = "$HOME/src/nui-sftp/build/clang_release";
+const installTree = "$HOME/src/nui-sftp/build/install";
 
 /**
  * Runs a bash script (stdin) on the Mac through test-vm/macos/lib.sh's mac_ssh.
@@ -114,11 +116,16 @@ const macBuild = {
     lane: "mac",
     kind: "auto",
     title: "Mac: build",
-    description: "sync-and-build.sh with the tag checkout: rsync to ~/src/nui-sftp, Release build and bundle on the Mac (remote, runs next to a local build).",
+    description: "Removes the Mac's Release build tree and bundle, then sync-and-build.sh with the tag checkout: rsync to ~/src/nui-sftp, Release build from scratch and bundle on the Mac (remote, runs next to a local build).",
     needs: ["mac-residue", "tag-checkout"],
     run: async (context) => {
         const { config } = context;
         const source = await remoteBuildSource(context);
+        const pinned = pinnedEmscriptenVersion(source.directory);
+        context.require("emscripten version pinned by the source", pinned !== null, source.directory);
+        await macShell(context, `rm -rf "${releaseBuildTree}" "${installTree}"`, { timeoutMs: 20 * 60 * 1000 });
+        const left = await macOutput(context, `ls -d "${releaseBuildTree}" "${installTree}" 2>/dev/null | wc -l | tr -d ' '`);
+        context.require("previous Release build removed", left === "0", "build/clang_release, build/install");
         await context.run(join(config.macScripts, "sync-and-build.sh"), [], {
             env: { NUI_SFTP_SRC: source.directory },
             timeoutMs: 4 * 60 * 60 * 1000,
@@ -126,6 +133,7 @@ const macBuild = {
         });
         const head = await macOutput(context, "git -C ~/src/nui-sftp rev-parse HEAD");
         context.check("Mac source at the expected commit", head === source.commit, head);
+        checkEmscriptenVersion(context, pinned, await macOutput(context, `cat "${releaseBuildTree}/${emscriptenVersionFile}" 2>/dev/null || true`));
         const bundle = await macOutput(context, "test -x ~/src/nui-sftp/build/install/nui-sftp.app/Contents/MacOS/nui-sftp && echo yes || echo no");
         context.check("bundle deployed", bundle === "yes");
     },
