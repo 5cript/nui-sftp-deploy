@@ -36,6 +36,25 @@
         </screenshot>
     </screenshots>
     <releases>
+        <release version="1.13.0" date="2026-12-09">
+            <description>
+                <p>What&apos;s Changed</p>
+                <ul>
+                    <li>Keep layout on server switch &amp; Keep last selected server by @5cript in #311</li>
+                    <li>Add transfer rate limits per session by @5cript in #313</li>
+                    <li>Fix tracker test path comparisons on Windows by @5cript in #314</li>
+                    <li>Update npm packages and commit a root package-lock.json by @5cript in #315</li>
+                    <li>Update Nui to v3.8.0 by @5cript in #316</li>
+                    <li>Fix a crash from terminal output after a lost connection by @5cript in #318</li>
+                </ul>
+                <p>
+                    
+                    <em>Full Changelog</em>
+                    : v1.12.2…v1.13.0
+                </p>
+            </description>
+            <url type="details">https://github.com/5cript/nui-sftp/releases/tag/v1.13.0</url>
+        </release>
         <release version="1.12.2" date="2026-12-05">
             <description>
                 <p>What&apos;s Changed</p>
