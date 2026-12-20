@@ -91,6 +91,7 @@ jobs:
       - name: Produce Artifact
         uses: actions/upload-artifact@v6
         with:
+          if-no-files-found: error
           name: ${{ env.PACKAGE_FILE }}
           path: makepkg_dir/${{ env.PACKAGE_FILE }}
 

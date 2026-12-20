@@ -114,6 +114,7 @@ jobs:
       - name: Produce DMG Artifact
         uses: actions/upload-artifact@v6
         with:
+          if-no-files-found: error
           name: nui-sftp-macos-arm64_${{ env.VERSION }}.dmg
           path: ${{ github.workspace }}/nui-sftp-macos-arm64_${{ env.VERSION }}.dmg
 
