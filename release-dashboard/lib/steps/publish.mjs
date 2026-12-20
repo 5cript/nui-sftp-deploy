@@ -18,28 +18,39 @@ const findPullRequest = async (context, repository, head) => {
     return JSON.parse(output)[0] ?? null;
 };
 
-const pushBranch = (testStepIds) => ({
+const checkTestMatrix = (context, testStepIds) => {
+    const failed = testStepIds.filter((id) => context.otherStep(id).status === "failed");
+    context.check("test matrix", failed.length === 0, failed.length ? `failed: ${failed.join(", ")}` : "all passed or skipped", { warn: true });
+};
+
+/**
+ * With CI builds the push comes before the tests, which download what deploy CI built from it.
+ */
+const pushBranch = ({ testStepIds, beforeTests }) => ({
     id: "push-branch",
     irreversible: true,
-    phase: "Publish",
-    lane: "publish",
+    phase: beforeTests ? "Prepare" : "Publish",
+    lane: beforeTests ? "prepare" : "publish",
     kind: "manual",
     title: "Push the release branch",
-    description: "Pushes release/X.Y.Z to the deploy repo (deploy CI runs on release/** pushes).",
+    description: beforeTests
+        ? "Pushes release/X.Y.Z to the deploy repo. Deploy CI builds every target from it, the tests wait for those builds and download them."
+        : "Pushes release/X.Y.Z to the deploy repo (deploy CI runs on release/** pushes).",
     needs: ["review"],
-    after: testStepIds,
+    after: beforeTests ? [] : testStepIds,
     command: ({ config }) => `git push -u origin ${releaseBranch(config)}`,
     check: async (context) => {
         const { config } = context;
-        const failed = testStepIds.filter((id) => context.otherStep(id).status === "failed");
-        context.check("test matrix", failed.length === 0, failed.length ? `failed: ${failed.join(", ")}` : "all passed or skipped", { warn: true });
+        if (!beforeTests) {
+            checkTestMatrix(context, testStepIds);
+        }
         const local = await context.capture("git", ["rev-parse", releaseBranch(config)]);
         const remote = await remoteRef(context, `refs/heads/${releaseBranch(config)}`);
         context.check("origin has the release commit", remote === local, remote ? `origin ${remote.slice(0, 10)}, local ${local.slice(0, 10)}` : "not pushed");
     },
 });
 
-const deployPullRequest = {
+const deployPullRequest = (testStepIds) => ({
     id: "deploy-pr",
     irreversible: true,
     phase: "Publish",
@@ -51,13 +62,14 @@ const deployPullRequest = {
     command: ({ config }) => `gh pr create -R ${config.deployRepository} --base main --head ${releaseBranch(config)} --title "${prTitle(config)}" --body ""`,
     check: async (context) => {
         const { config } = context;
+        checkTestMatrix(context, testStepIds);
         const pullRequest = await findPullRequest(context, config.deployRepository, releaseBranch(config));
         if (pullRequest) {
             context.setData({ deployPr: pullRequest });
         }
         context.check("PR exists", Boolean(pullRequest), pullRequest ? `#${pullRequest.number} ${pullRequest.title} (${pullRequest.state})` : "");
     },
-};
+});
 
 const deployMerge = {
     id: "deploy-merge",
@@ -431,6 +443,8 @@ const markLatest = (afterStepIds) => ({
 });
 
 export {
+    releaseBranch,
+    remoteRef,
     pushBranch,
     deployPullRequest,
     deployMerge,
