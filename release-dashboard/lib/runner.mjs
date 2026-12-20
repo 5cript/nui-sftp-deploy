@@ -213,6 +213,7 @@ class Runner {
         return {
             version: this.config.version,
             deployRoot: this.config.deployRoot,
+            ciBuilds: this.config.ciBuilds,
             autoAdvance: this.autoAdvance,
             running: [...this.running.keys()],
             groups: this.groupInfo(),

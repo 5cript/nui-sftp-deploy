@@ -10,7 +10,7 @@ import { shellQuote } from "./lib/process.mjs";
 import { availableSounds } from "./lib/sounds.mjs";
 
 const config = parseConfig();
-const steps = buildPipeline();
+const steps = buildPipeline(config);
 const store = new StateStore(config, steps.map((step) => step.id));
 const runner = new Runner(config, store, steps);
 // A gate that waited when the dashboard stopped (the PR merge) is watched again right away.
