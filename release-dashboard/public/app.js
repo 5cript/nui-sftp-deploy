@@ -5,10 +5,10 @@ const laneNames = {
     appimage: "AppImage",
     windows: "Windows VM",
 };
-const phaseNotes = {
-    Publish: "Your turn: push, open the PR, merge it",
+const phaseNotes = (ciBuilds) => ({
+    Publish: ciBuilds ? "Your turn: open the PR, merge it" : "Your turn: push, open the PR, merge it",
     "After merge": "AUR and Flathub: prepared here, pushed by you",
-};
+});
 const statusMarks = { passed: "✓", warning: "!", failed: "✕", waiting: "✋", skipped: "–", pending: "", running: "" };
 const humanKinds = new Set(["manual", "gate", "review"]);
 
@@ -532,7 +532,7 @@ const buildStep = (step) => {
 const renderAll = () => {
     document.getElementById("version").textContent = snapshot.version;
     document.title = `nui-sftp ${snapshot.version} release`;
-    document.getElementById("deploy-root").textContent = snapshot.deployRoot;
+    document.getElementById("deploy-root").textContent = `${snapshot.deployRoot}, ${snapshot.ciBuilds ? "testing CI builds" : "local builds"}`;
     const container = document.getElementById("phases");
     elements.clear();
     lockNotes.length = 0;
@@ -541,8 +541,9 @@ const renderAll = () => {
         ...phases.map((phase) => {
             const steps = snapshot.steps.filter((step) => step.phase === phase);
             const section = element("section", { class: "phase" }, [element("h2", { textContent: phase })]);
-            if (phaseNotes[phase]) {
-                section.append(element("div", { class: "handover" }, [components.messageStrip(phaseNotes[phase], "primary")]));
+            const handover = phaseNotes(snapshot.ciBuilds)[phase];
+            if (handover) {
+                section.append(element("div", { class: "handover" }, [components.messageStrip(handover, "primary")]));
             }
             if (phase === "Publish" || phase === "After merge") {
                 const note = element("div", { class: "handover lock-note" }, [

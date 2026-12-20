@@ -184,12 +184,15 @@ const flatpakLint = {
     lane: "flatpak-lint",
     kind: "auto",
     title: "Flatpak: lint",
-    description: "flatpak-builder-lint on the manifest (must pass) and the exported repo (screenshot mirroring errors are expected locally).",
+    description: "flatpak-builder-lint on the manifest (must pass) and, after a local build, the exported repo (screenshot mirroring errors are expected locally).",
     needs: ["flatpak-build"],
     run: async (context) => {
         const lint = ["run", "--command=flatpak-builder-lint", "org.flatpak.Builder", "--exceptions", "--exceptions-repo", "stable"];
         const manifest = await context.run("flatpak", [...lint, "manifest", "org.nuicpp.nui_sftp.yml"], { allowFailure: true });
         context.check("manifest lint", manifest.code === 0, manifest.code === 0 ? "" : manifest.output.trim().slice(0, 400));
+        if (context.config.ciBuilds) {
+            return { summary: "manifest only, CI built the bundle without a local repo" };
+        }
         const repository = await context.run("flatpak", [...lint, "repo", "build/flatpak-export"], { allowFailure: true });
         let unexpected = [];
         if (repository.code !== 0) {
@@ -458,4 +461,4 @@ const appImageSmoke = {
     },
 };
 
-export { appImagePath, reinstallSwappedCopies, installedFlatpaks, remoteBuildSource, pinnedEmscriptenVersion, checkEmscriptenVersion, emscriptenVersionFile, archBuild, archSmoke, flatpakBuild, flatpakLint, flatpakConflict, flatpakSmoke, docker, appImageBuild, appImageUpdate, appImageSmoke, cmakeLoopWatcher, foreignFlatpaks };
+export { appImagePath, archDirectory, reinstallSwappedCopies, installedFlatpaks, remoteBuildSource, pinnedEmscriptenVersion, checkEmscriptenVersion, emscriptenVersionFile, archBuild, archSmoke, flatpakBuild, flatpakLint, flatpakConflict, flatpakSmoke, docker, appImageBuild, appImageUpdate, appImageSmoke, cmakeLoopWatcher, foreignFlatpaks };

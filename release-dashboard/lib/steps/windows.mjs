@@ -8,6 +8,7 @@ import { checkEmscriptenVersion, cmakeLoopWatcher, emscriptenVersionFile, pinned
 const vmName = "nui-sftp-win11";
 const virshUri = "qemu:///system";
 const guestRelease = "C:\\nui-sftp-vm\\release";
+const ciDirectory = `${guestRelease}\\ci`;
 const programDirectory = "C:\\Program Files\\nui-sftp";
 const guestConfig = "C:\\Users\\tester\\Documents\\nui-sftp";
 const guestPersistence = `${guestConfig}\\persistence.json`;
@@ -226,13 +227,19 @@ const windowsSmoke = {
     phase: "Test",
     lane: "windows",
     kind: "auto",
-    title: "Windows: smoke test (build dir)",
-    description: "Runs build\\install\\bin\\nui-sftp.exe on the guest desktop with a test profile, WebView2's DevTools tunnelled here and the local test server tunnelled there.",
+    title: "Windows: smoke test (unpacked)",
+    description: "Runs nui-sftp.exe from the unpacked CI zip (or the local build's build\\install) on the guest desktop with a test profile, WebView2's DevTools tunnelled here and the local test server tunnelled there.",
     needs: ["win-build"],
-    run: (context) => smokeWindows(context, "C:\\src\\nui-sftp\\build\\install\\bin", "nui-sftp-release-build"),
+    run: (context) =>
+        smokeWindows(context, context.config.ciBuilds ? `${ciDirectory}\\nui-sftp\\bin` : "C:\\src\\nui-sftp\\build\\install\\bin", "nui-sftp-release-build"),
 };
 
 const installerName = (config) => `nui-sftp-windows-x86_64_${config.version}-setup.exe`;
+
+/**
+ * Where the installer is in the guest: downloaded from CI, or built by win-installer.
+ */
+const installerPath = (config) => (config.ciBuilds ? `${ciDirectory}\\${installerName(config)}` : `${guestRelease}\\deploy\\build\\${installerName(config)}`);
 
 const windowsInstaller = {
     id: "win-installer",
@@ -285,7 +292,7 @@ const windowsInstalled = {
         }
         await powerShell(
             context,
-            `Start-Process -Wait -FilePath '${guestRelease}\\deploy\\build\\${installerName(config)}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'`,
+            `Start-Process -Wait -FilePath '${installerPath(config)}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'`,
         );
         context.require("installed", (await powerShellOutput(context, `Test-Path '${programDirectory}\\bin\\nui-sftp.exe'`)) === "True");
         const installedFiles = await powerShellOutput(context, fileListScript);
@@ -339,4 +346,4 @@ const windowsStop = {
     },
 };
 
-export { windowsStart, windowsBuild, windowsSmoke, windowsInstaller, windowsInstalled, windowsStop };
+export { ciDirectory as windowsCiDirectory, helper as windowsHelper, helperEnvironment as windowsHelperEnvironment, installerName, powerShell, powerShellOutput, windowsStart, windowsBuild, windowsSmoke, windowsInstaller, windowsInstalled, windowsStop };

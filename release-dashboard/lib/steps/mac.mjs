@@ -10,6 +10,12 @@ const testState = "$HOME/nui-release-test-state";
 const testLog = "/tmp/nui-sftp-release-test.log";
 const releaseBuildTree = "$HOME/src/nui-sftp/build/clang_release";
 const installTree = "$HOME/src/nui-sftp/build/install";
+const ciDirectory = "$HOME/nui-release-test-ci";
+
+/**
+ * The bundle the smoke test starts: the one CI built, unpacked from its disk image, or the local build's.
+ */
+const macApp = (config) => (config.ciBuilds ? `${ciDirectory}/nui-sftp.app` : `${installTree}/nui-sftp.app`);
 
 /**
  * Runs a bash script (stdin) on the Mac through test-vm/macos/lib.sh's mac_ssh.
@@ -172,8 +178,8 @@ const writeMacProfile = async (context, server) => {
     await macShell(context, script);
 };
 
-const launchScript = (port) => `set -e
-binary=$HOME/src/nui-sftp/build/install/nui-sftp.app/Contents/MacOS/nui-sftp
+const launchScript = (port, app) => `set -e
+binary=${app}/Contents/MacOS/nui-sftp
 rm -f ${testLog}
 sudo -n launchctl asuser $(id -u) sudo -n -u $(id -un) /usr/bin/env \\
     XDG_CONFIG_HOME=${testState}/config XDG_STATE_HOME=${testState}/state XDG_CACHE_HOME=${testState}/cache \\
@@ -199,7 +205,7 @@ const macSmoke = {
         await withTestServer(context, async (server) => {
             await writeMacProfile(context, server);
             context.check("test profile", true, `${config.testSession} via the Mac's 127.0.0.1:${server.port}`);
-            await macShell(context, launchScript(port));
+            await macShell(context, launchScript(port, macApp(config)));
             const sshOptions = (await context.capture("bash", ["-c", `source "${config.macScripts}/lib.sh"; printf '%s\\n' "\${SSH_OPTS[@]}"; echo "$MAC_USER@$MAC_HOST"`])).split("\n");
             const destination = sshOptions.pop();
             const forwards = ["-L", `${port}:127.0.0.1:${port}`, "-R", `${server.port}:127.0.0.1:${server.port}`];
@@ -255,4 +261,4 @@ const macSleep = {
     },
 };
 
-export { macWake, macResidue, macBuild, macSmoke, macSleep };
+export { ciDirectory as macCiDirectory, macApp, macShell, macOutput, macWake, macResidue, macBuild, macSmoke, macSleep };
