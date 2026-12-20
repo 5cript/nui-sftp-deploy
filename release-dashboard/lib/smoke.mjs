@@ -31,9 +31,64 @@ const fileRowCountExpression = `[...document.querySelectorAll(".nui-file-grid-si
     .filter((item) => item.innerText.trim() !== "..").length`;
 
 /**
+ * Text of the newest terminal (the session's) as its buffer holds it, null while there is none.
+ */
+const terminalTextExpression = `(() => {
+    const terminal = [...(globalThis.terminalUtility?.terminals?.values() ?? [])].at(-1)?.terminal;
+    if (!terminal) return null;
+    const buffer = terminal.buffer.active;
+    const lines = [];
+    for (let row = 0; row < buffer.length; ++row) lines.push(buffer.getLine(row)?.translateToString(true) ?? "");
+    return lines.join("\\n").trim();
+})()`;
+
+const terminalCommand = "echo nui-smoke-$((6*7))";
+const terminalCommandOutput = "nui-smoke-42";
+
+const typeIntoTerminalExpression = `(() => {
+    const terminal = [...globalThis.terminalUtility.terminals.values()].at(-1).terminal;
+    terminal.input(${JSON.stringify(`${terminalCommand}\r`)}, true);
+    return true;
+})()`;
+
+const terminalStateExpression = `JSON.stringify([...(globalThis.terminalUtility?.terminals?.values() ?? [])].map(({ terminal }) => ({
+    cols: terminal.cols,
+    rows: terminal.rows,
+    bufferLines: terminal.buffer.active.length,
+    attached: terminal.element?.isConnected ?? false,
+})))`;
+
+const tail = (text, lines = 6) => text.split("\n").filter((line) => line.trim() !== "").slice(-lines).join(" | ");
+
+/**
+ * The session's terminal shows what the shell prints, then runs a typed command: only a shell computes its output.
+ */
+const checkTerminal = async (context, page) => {
+    const shown = await waitFor(async () => (await page.evaluate(terminalTextExpression)) || null, {
+        timeoutMs: 30000,
+        message: "the terminal stayed empty",
+        signal: context.signal,
+    }).catch(() => null);
+    if (!context.check("terminal shows the shell", shown !== null, shown === null ? "nothing within 30 s" : tail(shown, 2))) {
+        context.log(`terminals: ${await page.evaluate(terminalStateExpression)}`);
+        return;
+    }
+    await page.evaluate(typeIntoTerminalExpression);
+    let text = "";
+    const ran = await waitFor(
+        async () => {
+            text = (await page.evaluate(terminalTextExpression)) ?? "";
+            return text.includes(terminalCommandOutput);
+        },
+        { timeoutMs: 15000, message: "no command output", signal: context.signal },
+    ).catch(() => false);
+    context.check("terminal runs a command", ran, ran ? `${terminalCommand} printed ${terminalCommandOutput}` : `terminal: ${tail(text)}`);
+};
+
+/**
  * Drives a started app over CDP: About shows the release version, the test session connects through
- * nuiAutomation.connect, the remote file grid lists files, then the app closes through Nui::terminate. Failed checks
- * do not stop it, the app always gets closed and its exit code checked.
+ * nuiAutomation.connect, the remote file grid lists files, the terminal runs a command, then the app closes through
+ * Nui::terminate. Failed checks do not stop it, the app always gets closed and its exit code checked.
  * target: { port, exitCode: async () => code }, exitCode waits for the app to end. Callers stop a still running app.
  */
 const smokeTest = async (context, target) => {
@@ -73,6 +128,7 @@ const smokeTest = async (context, target) => {
                 signal: context.signal,
             }).catch(() => 0);
             context.check("lists remote files", rows > 0, `${rows} entries in the remote grid`);
+            await checkTerminal(context, page);
             await sleep(1000, context.signal);
         }
         context.screenshot(connection?.success ? "connected" : "main", await page.screenshot());
