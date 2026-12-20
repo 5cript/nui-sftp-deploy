@@ -124,17 +124,68 @@ const assets = {
     },
 };
 
+const isAncestor = async (context, ancestor, descendant) =>
+    (await context.run("git", ["merge-base", "--is-ancestor", ancestor, descendant], { allowFailure: true, quiet: true })).code === 0;
+
+const commitList = async (context, range) => (await context.capture("git", ["log", "--format=%h %s", range])).split("\n").filter(Boolean);
+
+const mainPull = {
+    id: "main-pull",
+    phase: "Prepare",
+    lane: "prepare",
+    kind: "auto",
+    title: "Pull main",
+    description: "Fetches origin/main and fast-forwards local main to it, so the release branch starts from the current main. A main that went its own way is left for you to sort out.",
+    needs: ["preflight"],
+    run: async (context) => {
+        await context.run("git", ["fetch", "origin", "main"], { timeoutMs: 120000 });
+        const before = await context.capture("git", ["rev-parse", "main"]);
+        if (await isAncestor(context, "origin/main", "main")) {
+            const local = await commitList(context, "origin/main..main");
+            context.check("main has origin/main", true, local.length ? `local commits that ride along: ${local.join(" | ")}` : "up to date");
+            return;
+        }
+        if (!(await isAncestor(context, "main", "origin/main"))) {
+            const local = await commitList(context, "origin/main..main");
+            const upstream = await commitList(context, "main..origin/main");
+            context.require(
+                "main fast-forwards to origin/main",
+                false,
+                `only local: ${local.join(" | ")}; only on origin: ${upstream.join(" | ")}; rebase main onto origin/main, then run this step again`,
+            );
+        }
+        if ((await currentBranch(context)) === "main") {
+            const dirty = await context.capture("git", ["status", "--porcelain", "--untracked-files=no"]);
+            context.require("clean tree before pulling", dirty === "", dirty);
+            await context.run("git", ["merge", "--ff-only", "origin/main"]);
+            await context.run("git", ["submodule", "update", "--init", "release-dashboard/vendor/5cript-nui-components"], { allowFailure: true });
+        } else {
+            await context.run("git", ["fetch", ".", "refs/remotes/origin/main:refs/heads/main"]);
+        }
+        const after = await context.capture("git", ["rev-parse", "main"]);
+        const pulled = await commitList(context, `${before}..${after}`);
+        context.check("main fast-forwarded to origin/main", after === (await context.capture("git", ["rev-parse", "origin/main"])), pulled.join(" | "));
+        const dashboardChanged = (await context.run("git", ["diff", "--quiet", before, after, "--", "release-dashboard"], { allowFailure: true, quiet: true })).code !== 0;
+        context.check("dashboard code unchanged", !dashboardChanged, dashboardChanged ? "the pull changed release-dashboard/, restart the dashboard" : "", { warn: true });
+    },
+};
+
 const branch = {
     id: "branch",
     phase: "Prepare",
     lane: "prepare",
     kind: "auto",
     title: "Release branch",
-    description: "release/X.Y.Z from local main (reused when it exists).",
-    needs: ["preflight"],
+    description: "release/X.Y.Z from local main (reused when it exists and contains main).",
+    needs: ["main-pull"],
     run: async (context) => {
         const { config } = context;
         const name = `release/${config.version}`;
+        const exists = (await context.run("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`], { allowFailure: true, quiet: true })).code === 0;
+        if (exists && !(await isAncestor(context, "main", name))) {
+            const missing = await commitList(context, `${name}..main`);
+            context.require(`${name} contains main`, false, `missing ${missing.join(" | ")}; rebase ${name} onto main, then run this step again`);
+        }
         const current = await currentBranch(context);
         if (current === name) {
             context.check(`on ${name}`, true, "already checked out");
@@ -142,7 +193,6 @@ const branch = {
         }
         const dirty = await context.capture("git", ["status", "--porcelain", "--untracked-files=no"]);
         context.require("clean tree before switching", dirty === "", dirty);
-        const exists = (await context.run("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`], { allowFailure: true, quiet: true })).code === 0;
         if (exists) {
             await context.run("git", ["checkout", name]);
         } else {
@@ -292,4 +342,4 @@ const tagCheckout = {
     },
 };
 
-export { preflight, assets, branch, prepareRelease, diffSanity, review, tagCheckout, releaseCommitSubject };
+export { preflight, assets, mainPull, branch, prepareRelease, diffSanity, review, tagCheckout, releaseCommitSubject };
