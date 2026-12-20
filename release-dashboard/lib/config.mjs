@@ -57,12 +57,13 @@ const parseConfig = () => {
         sourceOverride: values.source ? resolve(values.source) : null,
         workCheckout: resolve(process.env.RELEASE_DASHBOARD_NUI_SFTP ?? join(dashboardRoot, "..", "..", "nui-sftp")),
         userPersistence: join(homedir(), ".config", "nui-sftp", "persistence.json"),
-        testSession: process.env.RELEASE_DASHBOARD_SESSION ?? "sftp-container",
+        testSession: "release-test-server",
+        testServerDirectory: join(deployRoot, "build", "release-dashboard", "test-server"),
         sourceRepository: "5cript/nui-sftp",
         deployRepository: "5cript/nui-sftp-deploy",
         flathubRepository: "flathub/org.nuicpp.nui_sftp",
         terminal: process.env.RELEASE_DASHBOARD_TERMINAL ?? "konsole -e",
-        ports: { arch: 9401, flatpak: 9402, appimage: 9403, mac: 9404, windows: 9405 },
+        ports: { arch: 9401, flatpak: 9402, appimage: 9403, mac: 9404, windows: 9405, testServer: 9406 },
     };
 };
 

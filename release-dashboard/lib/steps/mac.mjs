@@ -3,11 +3,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { smokeTest } from "../smoke.mjs";
 import { sleep } from "../process.mjs";
+import { testProfile, withTestServer } from "../test-server.mjs";
 import { checkEmscriptenVersion, cmakeLoopWatcher, emscriptenVersionFile, pinnedEmscriptenVersion, remoteBuildSource } from "./linux.mjs";
 
 const testState = "$HOME/nui-release-test-state";
 const testLog = "/tmp/nui-sftp-release-test.log";
-const tunnelPort = 15000;
 const releaseBuildTree = "$HOME/src/nui-sftp/build/clang_release";
 const installTree = "$HOME/src/nui-sftp/build/install";
 
@@ -139,25 +139,38 @@ const macBuild = {
     },
 };
 
+const macPersistence = "Library/Application Support/nui-sftp/persistence.json";
+
 /**
- * Test profile on the Mac: only the test session, connecting through the reverse tunnel on the Mac's loopback, so a
- * freshly signed bundle needs no Local Network permission. Prints the session's real host:port.
+ * A here-document that writes content to path on the Mac; the delimiter is not a line of the content.
  */
-const profileScript = (session) => `set -e
-mkdir -p ${testState}/config/nui-sftp ${testState}/state ${testState}/cache
-python3 - <<'PY'
-import json, os
-source = os.path.expanduser("~/Library/Application Support/nui-sftp/persistence.json")
-data = json.load(open(source))
-session = data["sessions"][${JSON.stringify(session)}]
-print(f'{session["engine"]["host"]}:{session["engine"].get("port", 22)}')
-session["engine"]["host"] = "127.0.0.1"
-session["engine"]["port"] = ${tunnelPort}
-session["startupSession"] = False
-data["sessions"] = {${JSON.stringify(session)}: session}
-json.dump(data, open(os.path.expanduser("~/nui-release-test-state/config/nui-sftp/persistence.json"), "w"), indent=2)
-PY
-`;
+const writeFileScript = (path, content, mode) => {
+    const delimiter = "NUI_RELEASE_TEST_FILE";
+    return `cat > "${path}" <<'${delimiter}'\n${content.replace(/\n$/, "")}\n${delimiter}\nchmod ${mode} "${path}"\n`;
+};
+
+/**
+ * Test profile on the Mac: its own persistence.json with only the session on the test server, which it reaches
+ * through the reverse tunnel on its loopback, so a freshly signed bundle needs no Local Network permission.
+ */
+const writeMacProfile = async (context, server) => {
+    const { config } = context;
+    const home = await macOutput(context, 'echo "$HOME"');
+    const baseText = await macOutput(context, `cat "$HOME/${macPersistence}" 2>/dev/null || true`);
+    context.require("persistence.json on the Mac", baseText !== "", `~/${macPersistence}`);
+    const state = `${home}/nui-release-test-state`;
+    const sshDirectory = `${state}/ssh`;
+    const profile = testProfile(JSON.parse(baseText), server, config.testSession, { sshDirectory, separator: "/" });
+    const script = [
+        "set -e",
+        `rm -rf "${sshDirectory}"`,
+        `mkdir -p "${state}/config/nui-sftp" "${state}/state" "${state}/cache"`,
+        `mkdir -m 700 "${sshDirectory}"`,
+        writeFileScript(`${state}/config/nui-sftp/persistence.json`, profile.persistence, "644"),
+        ...Object.entries(profile.sshFiles).map(([name, content]) => writeFileScript(`${sshDirectory}/${name}`, content, "600")),
+    ].join("\n");
+    await macShell(context, script);
+};
 
 const launchScript = (port) => `set -e
 binary=$HOME/src/nui-sftp/build/install/nui-sftp.app/Contents/MacOS/nui-sftp
@@ -175,7 +188,7 @@ const macSmoke = {
     lane: "mac",
     kind: "auto",
     title: "Mac: smoke test",
-    description: "Starts the bundle in the Mac's GUI session with a test profile, DevTools and the test server tunnelled over ssh; no new crash reports afterwards.",
+    description: "Starts the bundle in the Mac's GUI session with a test profile, DevTools and the local test server tunnelled over ssh; no new crash reports afterwards.",
     needs: ["mac-build"],
     run: async (context) => {
         const { config } = context;
@@ -183,31 +196,34 @@ const macSmoke = {
         const running = await macOutput(context, "pgrep -x nui-sftp >/dev/null && echo yes || echo no");
         context.require("no nui-sftp running on the Mac", running === "no");
         const crashesBefore = await crashReportCount(context);
-        const target = (await macOutput(context, profileScript(config.testSession))).split("\n").at(-1);
-        context.check("test profile", /^[^:]+:\d+$/.test(target), `${config.testSession} via 127.0.0.1:${tunnelPort} -> ${target}`);
-        await macShell(context, launchScript(port));
-        const sshOptions = (await context.capture("bash", ["-c", `source "${config.macScripts}/lib.sh"; printf '%s\\n' "\${SSH_OPTS[@]}"; echo "$MAC_USER@$MAC_HOST"`])).split("\n");
-        const destination = sshOptions.pop();
-        const tunnel = context.start("ssh", [...sshOptions, "-N", "-o", "ExitOnForwardFailure=yes", "-L", `${port}:127.0.0.1:${port}`, "-R", `${tunnelPort}:${target}`, destination]);
-        const exitCode = async () => {
-            for (;;) {
-                const line = await macOutput(context, `grep '^nui-sftp exit code ' ${testLog} | tail -n 1`, { allowFailure: true });
-                if (line) {
-                    return Number(line.slice("nui-sftp exit code ".length));
+        await withTestServer(context, async (server) => {
+            await writeMacProfile(context, server);
+            context.check("test profile", true, `${config.testSession} via the Mac's 127.0.0.1:${server.port}`);
+            await macShell(context, launchScript(port));
+            const sshOptions = (await context.capture("bash", ["-c", `source "${config.macScripts}/lib.sh"; printf '%s\\n' "\${SSH_OPTS[@]}"; echo "$MAC_USER@$MAC_HOST"`])).split("\n");
+            const destination = sshOptions.pop();
+            const forwards = ["-L", `${port}:127.0.0.1:${port}`, "-R", `${server.port}:127.0.0.1:${server.port}`];
+            const tunnel = context.start("ssh", [...sshOptions, "-N", "-o", "ExitOnForwardFailure=yes", ...forwards, destination]);
+            const exitCode = async () => {
+                for (;;) {
+                    const line = await macOutput(context, `grep '^nui-sftp exit code ' ${testLog} | tail -n 1`, { allowFailure: true });
+                    if (line) {
+                        return Number(line.slice("nui-sftp exit code ".length));
+                    }
+                    await sleep(2000, context.signal);
                 }
-                await sleep(2000, context.signal);
+            };
+            try {
+                await smokeTest(context, { port, exitCode, connectTimeoutMs: 120000 });
+            } finally {
+                tunnel.kill();
+                const left = await macOutput(context, "pgrep -x nui-sftp >/dev/null && echo yes || echo no", { allowFailure: true });
+                if (left === "yes") {
+                    context.log("nui-sftp still runs on the Mac, killing it");
+                    await macShell(context, "pkill -x nui-sftp || true", { allowFailure: true });
+                }
             }
-        };
-        try {
-            await smokeTest(context, { port, exitCode, connectTimeoutMs: 120000 });
-        } finally {
-            tunnel.kill();
-            const left = await macOutput(context, "pgrep -x nui-sftp >/dev/null && echo yes || echo no", { allowFailure: true });
-            if (left === "yes") {
-                context.log("nui-sftp still runs on the Mac, killing it");
-                await macShell(context, "pkill -x nui-sftp || true", { allowFailure: true });
-            }
-        }
+        });
         await sleep(5000, context.signal);
         const crashesAfter = await crashReportCount(context);
         context.check("no new crash reports", crashesAfter === crashesBefore, `${crashesBefore} before, ${crashesAfter} after`);

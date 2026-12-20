@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { checkCoredumps, checkHeavyJobResources, prepareTestHome, processesMatching } from "../checks.mjs";
+import { checkCoredumps, checkHeavyJobResources, prepareTestHome, processesMatching, userPersistence } from "../checks.mjs";
 import { smokeTest } from "../smoke.mjs";
 import { sleep } from "../process.mjs";
+import { testProfile, withTestServer, writeSshFiles } from "../test-server.mjs";
 
 const headlessArguments = "--ozone-platform=headless --ozone-override-screen-size=1920,1080";
 
@@ -133,16 +134,18 @@ const archSmoke = {
     lane: "arch",
     kind: "auto",
     title: "Arch: smoke test",
-    description: "Runs the package from pkg/ with an isolated config: About, connect, files, clean exit, no coredumps.",
+    description: "Runs the package from pkg/ with an isolated config: About, connect to the local test server, files, clean exit, no coredumps.",
     needs: ["arch-build"],
     run: async (context) => {
         const { config } = context;
         const port = config.ports.arch;
         const binary = join(archDirectory(config), "pkg", "nui-sftp", "opt", "nui-sftp", "bin", "nui-sftp");
-        const environment = prepareTestHome(context, join(config.workDirectory, "arch-home"));
         const started = new Date().toISOString();
-        const handle = context.start(binary, ["--enable-dev-tools"], { env: { ...environment, ...appEnvironment(context, port) } });
-        await smokeLocalProcess(context, handle, port);
+        await withTestServer(context, async (server) => {
+            const environment = prepareTestHome(context, join(config.workDirectory, "arch-home"), server);
+            const handle = context.start(binary, ["--enable-dev-tools"], { env: { ...environment, ...appEnvironment(context, port) } });
+            await smokeLocalProcess(context, handle, port);
+        });
         await checkCoredumps(context, started);
     },
 };
@@ -283,7 +286,7 @@ const flatpakSmoke = {
     lane: "flatpak",
     kind: "auto",
     title: "Flatpak: smoke test",
-    description: "Installs the bundle for the user, runs it with a copy of your persistence.json (backed up and restored), smoke test, uninstalls (data kept).",
+    description: "Installs the bundle for the user, runs it with a test profile of your persistence.json against the local test server (its own persistence.json backed up and restored), smoke test, uninstalls (data kept).",
     needs: ["flatpak-conflict"],
     run: async (context) => {
         const { config } = context;
@@ -294,21 +297,27 @@ const flatpakSmoke = {
         if (hadPersistence && !existsSync(backup)) {
             copyFileSync(persistence, backup);
         }
-        mkdirSync(flatpakConfig, { recursive: true });
-        copyFileSync(config.userPersistence, persistence);
+        const base = userPersistence(context);
         const started = new Date().toISOString();
         try {
             await context.run("flatpak", ["install", "--user", "-y", "--noninteractive", "--reinstall", "build/nui-sftp.flatpak"], { timeoutMs: 15 * 60 * 1000 });
-            const environment = Object.entries(appEnvironment(context, port)).map(([key, value]) => `--env=${key}=${value}`);
-            const handle = context.start("flatpak", [
-                "run",
-                ...environment,
-                "--command=bash",
-                flatpakApplication,
-                "-c",
-                'nui-sftp --enable-dev-tools; echo "nui-sftp exit code $?"',
-            ]);
-            await smokeLocalProcess(context, handle, port, true);
+            await withTestServer(context, async (server) => {
+                const sshDirectory = join(config.workDirectory, "flatpak-ssh");
+                const profile = testProfile(base, server, config.testSession, { sshDirectory, separator: "/" });
+                mkdirSync(flatpakConfig, { recursive: true });
+                writeFileSync(persistence, profile.persistence);
+                writeSshFiles(sshDirectory, profile.sshFiles);
+                const environment = Object.entries(appEnvironment(context, port)).map(([key, value]) => `--env=${key}=${value}`);
+                const handle = context.start("flatpak", [
+                    "run",
+                    ...environment,
+                    "--command=bash",
+                    flatpakApplication,
+                    "-c",
+                    'nui-sftp --enable-dev-tools; echo "nui-sftp exit code $?"',
+                ]);
+                await smokeLocalProcess(context, handle, port, true);
+            });
         } finally {
             await context.run("flatpak", ["uninstall", "--user", "-y", "--noninteractive", `${flatpakApplication}//master`], { allowFailure: true });
             await reinstallSwappedCopies(context);
@@ -429,15 +438,17 @@ const appImageSmoke = {
     lane: "appimage",
     kind: "auto",
     title: "AppImage: smoke test",
-    description: "Runs the AppImage with an isolated config; afterwards no FUSE mount or process may be left, no coredumps.",
+    description: "Runs the AppImage with an isolated config against the local test server; afterwards no FUSE mount or process may be left, no coredumps.",
     needs: ["appimage-build"],
     run: async (context) => {
         const { config } = context;
         const port = config.ports.appimage;
-        const environment = prepareTestHome(context, join(config.workDirectory, "appimage-home"));
         const started = new Date().toISOString();
-        const handle = context.start(appImagePath(config), ["--enable-dev-tools"], { env: { ...environment, ...appEnvironment(context, port) } });
-        await smokeLocalProcess(context, handle, port);
+        await withTestServer(context, async (server) => {
+            const environment = prepareTestHome(context, join(config.workDirectory, "appimage-home"), server);
+            const handle = context.start(appImagePath(config), ["--enable-dev-tools"], { env: { ...environment, ...appEnvironment(context, port) } });
+            await smokeLocalProcess(context, handle, port);
+        });
         await sleep(2000, context.signal);
         const mounts = readFileSync("/proc/mounts", "utf8").split("\n").filter((line) => line.includes(".mount_nui"));
         context.check("no FUSE mount left", mounts.length === 0, mounts.join(" | "));

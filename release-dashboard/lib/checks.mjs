@@ -1,6 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statfsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:net";
+import { testProfile, writeSshFiles } from "./test-server.mjs";
 
 const gibibyte = 1024 ** 3;
 
@@ -32,15 +33,24 @@ const checkHeavyJobResources = async (context, { memoryGiB = 8, diskGiB = 20 } =
 };
 
 /**
- * Isolated XDG home with a copy of the user's persistence.json, so test runs never touch ~/.config/nui-sftp.
+ * The user's persistence.json, the base of every test profile: it has every option the app expects.
  */
-const prepareTestHome = (context, directory) => {
+const userPersistence = (context) => {
+    context.require("user persistence.json exists", existsSync(context.config.userPersistence), context.config.userPersistence);
+    return JSON.parse(readFileSync(context.config.userPersistence, "utf8"));
+};
+
+/**
+ * Isolated XDG home whose persistence.json has only the session on the test server, so test runs never touch
+ * ~/.config/nui-sftp.
+ */
+const prepareTestHome = (context, directory, server) => {
     rmSync(directory, { recursive: true, force: true });
     mkdirSync(join(directory, "config", "nui-sftp"), { recursive: true });
-    context.require("user persistence.json exists", existsSync(context.config.userPersistence), context.config.userPersistence);
-    copyFileSync(context.config.userPersistence, join(directory, "config", "nui-sftp", "persistence.json"));
-    const sessions = Object.keys(JSON.parse(readFileSync(context.config.userPersistence, "utf8")).sessions ?? {});
-    context.require(`session ${context.config.testSession} configured`, sessions.includes(context.config.testSession), sessions.join(", "));
+    const sshDirectory = join(directory, "ssh");
+    const profile = testProfile(userPersistence(context), server, context.config.testSession, { sshDirectory, separator: "/" });
+    writeFileSync(join(directory, "config", "nui-sftp", "persistence.json"), profile.persistence);
+    writeSshFiles(sshDirectory, profile.sshFiles);
     return {
         XDG_CONFIG_HOME: join(directory, "config"),
         XDG_STATE_HOME: join(directory, "state"),
@@ -73,4 +83,4 @@ const processesMatching = async (context, needle) => {
         .map((line) => line.trim());
 };
 
-export { availableMemoryGiB, freeDiskGiB, isPortFree, checkHeavyJobResources, prepareTestHome, checkCoredumps, processesMatching };
+export { availableMemoryGiB, freeDiskGiB, isPortFree, checkHeavyJobResources, userPersistence, prepareTestHome, checkCoredumps, processesMatching };
