@@ -61,6 +61,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: 5cript/nui-sftp
+          ref: v${{ env.VERSION }}
           path: nui-sftp
           fetch-tags: true
           fetch-depth: 0
