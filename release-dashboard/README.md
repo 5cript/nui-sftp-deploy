@@ -56,9 +56,14 @@ where it stopped and a new version starts fresh; a step that ran during the rest
 - The app must contain `nuiAutomation.connect(name)` (nui-sftp 1.11.0 and later). Every smoke test starts the package
   with `--enable-dev-tools` and drives it over the DevTools protocol.
 - `test-vm/windows` and `test-vm/macos` (machine-local, gitignored) for the Windows VM and the Mac mini.
-- A saved session named `sftp-container` (`RELEASE_DASHBOARD_SESSION` overrides) in `~/.config/nui-sftp/persistence.json`;
-  test runs use copies, never the real config. On the Mac the session goes through an ssh reverse tunnel on loopback,
-  so a freshly signed bundle needs no Local Network permission.
+- `docker` running for the test server: every smoke test connects to an OpenSSH container (`test-server/`, Alpine)
+  that the dashboard starts on `127.0.0.1:9406` and removes after the last smoke test using it. Its host key and the
+  key that logs in are made once in `build/release-dashboard/test-server/` and kept.
+- A `persistence.json` on each test machine (`~/.config/nui-sftp` here, the Mac's own, the guest's in
+  `Documents\nui-sftp`): test runs use a copy whose only session is the one on the test server, with its own
+  known_hosts, never the real config. The guest's file is backed up and restored around the run. The Mac and the
+  Windows VM reach the server through an ssh reverse tunnel on their loopback, so a freshly signed Mac bundle needs no
+  Local Network permission.
 - `konsole` for the play buttons (`RELEASE_DASHBOARD_TERMINAL`, e.g. `"alacritty -e"`).
 
 ## Steps

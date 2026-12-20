@@ -6,6 +6,8 @@
 #   windows.sh ps                      runs the PowerShell script on stdin in the guest (uploaded as a .ps1)
 #   windows.sh msys [VAR=value...]     runs the bash script on stdin in the guest's MSYS2 CLANG64 login shell
 #   windows.sh upload <local> <guest>  scp -r to a guest path like C:/nui-sftp-vm/release/x
+#   windows.sh download <guest> <local>
+#                                      scp a guest file like C:/nui-sftp-vm/release/x here
 #   windows.sh launch <bin dir> <port> <name>
 #                                      starts nui-sftp.exe from <bin dir> on the desktop (interactive task <name>) with
 #                                      WebView2's DevTools on <port>; output and "exit code N" go to <name>.log
@@ -61,6 +63,9 @@ msys)
 upload)
     upload "$1" "$2"
     ;;
+download)
+    scp -q "${SSH_OPTS[@]}" "${VM_USER}@${VM_IP}:$1" "$2" < /dev/null
+    ;;
 launch)
     binDirectory="$1"
     port="$2"
@@ -87,7 +92,7 @@ cleanup)
     vm_ssh "schtasks /delete /tn $1 /f" > /dev/null 2>&1 < /dev/null || true
     ;;
 *)
-    sed -n 2,13p "$0"
+    sed -n 2,15p "$0"
     exit 1
     ;;
 esac

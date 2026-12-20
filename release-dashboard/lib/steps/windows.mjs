@@ -1,12 +1,18 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { smokeTest } from "../smoke.mjs";
 import { sleep, waitFor } from "../process.mjs";
+import { testProfile, withTestServer, writeSshFiles } from "../test-server.mjs";
 import { checkEmscriptenVersion, cmakeLoopWatcher, emscriptenVersionFile, pinnedEmscriptenVersion, remoteBuildSource } from "./linux.mjs";
 
 const vmName = "nui-sftp-win11";
 const virshUri = "qemu:///system";
 const guestRelease = "C:\\nui-sftp-vm\\release";
 const programDirectory = "C:\\Program Files\\nui-sftp";
+const guestConfig = "C:\\Users\\tester\\Documents\\nui-sftp";
+const guestPersistence = `${guestConfig}\\persistence.json`;
+const guestPersistenceBackup = `${guestRelease}\\persistence.release-test-backup.json`;
+const guestSshDirectory = `${guestRelease}\\test-server-ssh`;
 const releaseBuildTree = "/c/src/nui-sftp/build/clang_release";
 const installTree = "/c/src/nui-sftp/build/install";
 
@@ -131,41 +137,89 @@ const windowsBuild = {
 };
 
 /**
- * Starts nui-sftp.exe in the guest through an interactive task, forwards its DevTools port and runs the smoke test.
+ * Guest path in the form scp takes.
  */
-const smokeWindows = async (context, binDirectory, name) => {
+const scpPath = (guestPath) => guestPath.replaceAll("\\", "/");
+
+/**
+ * Puts the test profile in place of the guest's persistence.json: its own with only the session on the test server,
+ * which the guest reaches through the reverse tunnel on its loopback. The original stays in a backup until
+ * restoreGuestPersistence, a stopped run leaves the backup and the next run starts from it.
+ */
+const writeGuestProfile = async (context, server) => {
     const { config } = context;
-    const port = config.ports.windows;
-    await context.run(helper(config), ["launch", binDirectory, String(port), name], { env: helperEnvironment(config) });
-    const sshOptions = (await context.capture(helper(config), ["ssh-options"], { env: helperEnvironment(config) })).split("\n");
-    const ip = await context.capture(helper(config), ["ip"], { env: helperEnvironment(config) });
-    const tunnel = context.start("ssh", [...sshOptions, "-N", "-o", "ExitOnForwardFailure=yes", "-L", `${port}:127.0.0.1:${port}`, `tester@${ip}`]);
-    const exitCode = async () => {
-        for (;;) {
-            const log = await powerShellOutput(context, `Get-Content -ErrorAction SilentlyContinue ${guestRelease}\\${name}.log`, { allowFailure: true });
-            const line = log.split("\n").findLast((entry) => entry.startsWith("nui-sftp exit code "));
-            if (line) {
-                return Number(line.slice("nui-sftp exit code ".length));
-            }
-            await sleep(2000, context.signal);
-        }
-    };
-    try {
-        await smokeTest(context, { port, exitCode, connectTimeoutMs: 180000 });
-    } finally {
-        tunnel.kill();
-        const remaining = await powerShellOutput(context, "(Get-Process nui-sftp -ErrorAction SilentlyContinue).Count", { allowFailure: true });
-        if (remaining !== "0") {
-            context.log("nui-sftp still runs in the VM, killing it");
-            await powerShell(context, "Stop-Process -Name nui-sftp -Force", { allowFailure: true });
-        }
-        await context.run(helper(config), ["cleanup", name], { env: helperEnvironment(config), allowFailure: true, quiet: true });
-        const log = await powerShellOutput(context, `Get-Content -Tail 15 -ErrorAction SilentlyContinue ${guestRelease}\\${name}.log`, { allowFailure: true });
-        if (log) {
-            context.log(`guest output (tail):\n${log}`);
-        }
-    }
+    const hasOriginal = await powerShellOutput(
+        context,
+        `if (-not (Test-Path '${guestPersistenceBackup}') -and (Test-Path '${guestPersistence}')) { Copy-Item '${guestPersistence}' '${guestPersistenceBackup}' }
+Test-Path '${guestPersistenceBackup}'`,
+    );
+    context.require("persistence.json in the guest", hasOriginal === "True", guestPersistence);
+    const local = join(config.workDirectory, "windows-profile");
+    rmSync(local, { recursive: true, force: true });
+    mkdirSync(local, { recursive: true });
+    await context.run(helper(config), ["download", scpPath(guestPersistenceBackup), join(local, "base.json")], { env: helperEnvironment(config), quiet: true });
+    const base = JSON.parse(readFileSync(join(local, "base.json"), "utf8"));
+    const profile = testProfile(base, server, config.testSession, { sshDirectory: guestSshDirectory, separator: "\\" });
+    writeFileSync(join(local, "persistence.json"), profile.persistence);
+    writeSshFiles(join(local, "test-server-ssh"), profile.sshFiles);
+    await powerShell(context, `Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '${guestSshDirectory}'`);
+    await context.run(helper(config), ["upload", join(local, "test-server-ssh"), scpPath(guestRelease)], { env: helperEnvironment(config), quiet: true });
+    await context.run(helper(config), ["upload", join(local, "persistence.json"), scpPath(guestPersistence)], { env: helperEnvironment(config), quiet: true });
 };
+
+const restoreGuestPersistence = async (context) => {
+    await powerShell(
+        context,
+        `if (Test-Path '${guestPersistenceBackup}') { Move-Item -Force '${guestPersistenceBackup}' '${guestPersistence}' }
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '${guestSshDirectory}'`,
+        { allowFailure: true },
+    );
+};
+
+/**
+ * Starts nui-sftp.exe in the guest through an interactive task with the test profile, forwards its DevTools port here
+ * and the local test server there, and runs the smoke test.
+ */
+const smokeWindows = (context, binDirectory, name) =>
+    withTestServer(context, async (server) => {
+        const { config } = context;
+        const port = config.ports.windows;
+        try {
+            await writeGuestProfile(context, server);
+            await context.run(helper(config), ["launch", binDirectory, String(port), name], { env: helperEnvironment(config) });
+            const sshOptions = (await context.capture(helper(config), ["ssh-options"], { env: helperEnvironment(config) })).split("\n");
+            const ip = await context.capture(helper(config), ["ip"], { env: helperEnvironment(config) });
+            const forwards = ["-L", `${port}:127.0.0.1:${port}`, "-R", `${server.port}:127.0.0.1:${server.port}`];
+            const tunnel = context.start("ssh", [...sshOptions, "-N", "-o", "ExitOnForwardFailure=yes", ...forwards, `tester@${ip}`]);
+            const exitCode = async () => {
+                for (;;) {
+                    const log = await powerShellOutput(context, `Get-Content -ErrorAction SilentlyContinue ${guestRelease}\\${name}.log`, { allowFailure: true });
+                    const line = log.split("\n").findLast((entry) => entry.startsWith("nui-sftp exit code "));
+                    if (line) {
+                        return Number(line.slice("nui-sftp exit code ".length));
+                    }
+                    await sleep(2000, context.signal);
+                }
+            };
+            try {
+                await smokeTest(context, { port, exitCode, connectTimeoutMs: 180000 });
+            } finally {
+                tunnel.kill();
+                const remaining = await powerShellOutput(context, "(Get-Process nui-sftp -ErrorAction SilentlyContinue).Count", { allowFailure: true });
+                if (remaining !== "0") {
+                    context.log("nui-sftp still runs in the VM, killing it");
+                    await powerShell(context, "Stop-Process -Name nui-sftp -Force", { allowFailure: true });
+                }
+                await context.run(helper(config), ["cleanup", name], { env: helperEnvironment(config), allowFailure: true, quiet: true });
+                const log = await powerShellOutput(context, `Get-Content -Tail 15 -ErrorAction SilentlyContinue ${guestRelease}\\${name}.log`, { allowFailure: true });
+                if (log) {
+                    context.log(`guest output (tail):\n${log}`);
+                }
+            }
+        } finally {
+            await restoreGuestPersistence(context);
+        }
+    });
 
 const windowsSmoke = {
     id: "win-smoke",
@@ -173,7 +227,7 @@ const windowsSmoke = {
     lane: "windows",
     kind: "auto",
     title: "Windows: smoke test (build dir)",
-    description: "Runs build\\install\\bin\\nui-sftp.exe on the guest desktop with WebView2's DevTools tunnelled here.",
+    description: "Runs build\\install\\bin\\nui-sftp.exe on the guest desktop with a test profile, WebView2's DevTools tunnelled here and the local test server tunnelled there.",
     needs: ["win-build"],
     run: (context) => smokeWindows(context, "C:\\src\\nui-sftp\\build\\install\\bin", "nui-sftp-release-build"),
 };

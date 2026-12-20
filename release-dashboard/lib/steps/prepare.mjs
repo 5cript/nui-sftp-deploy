@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { isPortFree, processesMatching } from "../checks.mjs";
 import { sleep } from "../process.mjs";
+import { removeLeftoverTestServer } from "../test-server.mjs";
 
 const expectedReleaseFiles = ["PKGBUILD", "org.nuicpp.nui_sftp.metainfo.xml", "org.nuicpp.nui_sftp.yml", "windows/nui-sftp.iss"];
 const optionalReleaseFiles = ["appimage/Dockerfile"];
@@ -50,6 +51,9 @@ const preflight = {
         const ahead = await context.capture("git", ["log", "--oneline", "origin/main..main"]);
         context.check("local main commits that ride along", true, ahead === "" ? "none" : ahead.replaceAll("\n", " | "));
 
+        if (await removeLeftoverTestServer()) {
+            context.log("removed a test server container left from an earlier run");
+        }
         for (const [name, port] of Object.entries(config.ports)) {
             context.check(`port ${port} (${name}) free`, await isPortFree(port));
         }
