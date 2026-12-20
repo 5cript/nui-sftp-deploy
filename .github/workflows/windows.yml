@@ -151,14 +151,16 @@ jobs:
       - name: Produce Zip Artifact
         uses: actions/upload-artifact@v6
         with:
+          if-no-files-found: error
           name: nui-sftp-windows-x86_64_${{ env.VERSION }}.zip
-          path: ${{ env.WSPACE }}/nui-sftp-windows-x86_64_${{ env.VERSION }}.zip
+          path: ${{ github.workspace }}/nui-sftp-windows-x86_64_${{ env.VERSION }}.zip
 
       - name: Produce Installer Artifact
         uses: actions/upload-artifact@v6
         with:
+          if-no-files-found: error
           name: nui-sftp-windows-x86_64_${{ env.VERSION }}-setup.exe
-          path: ${{ env.WSPACE }}/nui-sftp-windows-x86_64_${{ env.VERSION }}-setup.exe
+          path: ${{ github.workspace }}/nui-sftp-windows-x86_64_${{ env.VERSION }}-setup.exe
 
       - name: Upload Artifacts to Release
         if: github.ref == 'refs/heads/main'

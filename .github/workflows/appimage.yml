@@ -81,6 +81,7 @@ jobs:
       - name: Produce Artifact
         uses: actions/upload-artifact@v6
         with:
+          if-no-files-found: error
           name: nui-sftp-appimage-x86_64_${{ env.VERSION }}.AppImage
           path: |
             build/nui-sftp-appimage-x86_64_${{ env.VERSION }}.AppImage
