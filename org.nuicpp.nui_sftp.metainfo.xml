@@ -36,6 +36,25 @@
         </screenshot>
     </screenshots>
     <releases>
+        <release version="1.14.0" date="2026-12-20">
+            <description>
+                <p>What&apos;s Changed</p>
+                <ul>
+                    <li>Drop work_dependencies.json by @5cript in #319</li>
+                    <li>Add a tile size setting for the file explorer icon view by @5cript in #323</li>
+                    <li>Align select text with text inputs by @5cript in #324</li>
+                    <li>Add a Tiles view to the file explorer by @5cript in #325</li>
+                    <li>Add an in-app editor for local and remote files by @5cript in #327</li>
+                    <li>Reset unknown enum values in the config to their defaults by @5cript in #328</li>
+                </ul>
+                <p>
+                    
+                    <em>Full Changelog</em>
+                    : v1.13.0…v1.14.0
+                </p>
+            </description>
+            <url type="details">https://github.com/5cript/nui-sftp/releases/tag/v1.14.0</url>
+        </release>
         <release version="1.13.0" date="2026-12-09">
             <description>
                 <p>What&apos;s Changed</p>
