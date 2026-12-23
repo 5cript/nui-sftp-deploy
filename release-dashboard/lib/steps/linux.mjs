@@ -190,7 +190,7 @@ const flatpakLint = {
         const lint = ["run", "--command=flatpak-builder-lint", "org.flatpak.Builder", "--exceptions", "--exceptions-repo", "stable"];
         const manifest = await context.run("flatpak", [...lint, "manifest", "org.nuicpp.nui_sftp.yml"], { allowFailure: true });
         context.check("manifest lint", manifest.code === 0, manifest.code === 0 ? "" : manifest.output.trim().slice(0, 400));
-        if (context.config.ciBuilds) {
+        if (context.source === "ci") {
             return { summary: "manifest only, CI built the bundle without a local repo" };
         }
         const repository = await context.run("flatpak", [...lint, "repo", "build/flatpak-export"], { allowFailure: true });

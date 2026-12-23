@@ -9,8 +9,8 @@ const usage = `Usage: run.sh --version X.Y.Z [options]
   --port <n>            dashboard port on 127.0.0.1 (default 8740)
   --deploy-root <dir>   nui-sftp-deploy checkout to release from (default: the one containing the dashboard)
   --test-vm <dir>       directory with windows/ and macos/ test host scripts (default: <deploy-root>/test-vm)
-  --local-builds        build every target here, on the Mac and in the Windows VM instead of testing what deploy CI built
-                        from the pushed release branch
+  --local-builds        start every target with a local build (here, on the Mac, in the Windows VM) instead of the
+                        package deploy CI built from the pushed release branch; each target can be switched on the page
   --source <dir>        with --local-builds: build the Windows VM and Mac targets from this nui-sftp checkout instead of
                         the tag (testing a branch; the Linux packages always build the tag)
   --no-open             do not open the browser`;
@@ -61,7 +61,7 @@ const parseConfig = () => {
         statePath: join(workDirectory, "state.json"),
         settingsPath: join(deployRoot, "build", "release-dashboard", "settings.json"),
         tagCheckout: join(deployRoot, "checkout", "nui-sftp"),
-        ciBuilds: !values["local-builds"],
+        defaultSource: values["local-builds"] ? "local" : "ci",
         sourceOverride: values.source ? resolve(values.source) : null,
         workCheckout: resolve(process.env.RELEASE_DASHBOARD_NUI_SFTP ?? join(dashboardRoot, "..", "..", "nui-sftp")),
         userPersistence: join(homedir(), ".config", "nui-sftp", "persistence.json"),

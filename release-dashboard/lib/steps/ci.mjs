@@ -8,6 +8,10 @@ import { releaseBranch, remoteRef } from "./publish.mjs";
 
 const pollIntervalMs = 30 * 1000;
 const waitLimitMs = 4 * 60 * 60 * 1000;
+// A run that waits longer than this for a machine is worth pointing out.
+const slowQueueMs = 5 * 60 * 1000;
+
+const runnerSystems = { "archlinux.yml": "Linux", "flatpak.yml": "Linux", "appimage.yml": "Linux", "macos.yml": "macOS", "windows.yml": "Windows" };
 
 /**
  * The release commit, which origin must have: CI builds what was pushed.
@@ -36,6 +40,47 @@ const latestRun = async (context, workflow, commit) => {
     return JSON.parse(output).workflow_runs[0] ?? null;
 };
 
+const minutesBetween = (from, to) => Math.max(0, Math.round((to - Date.parse(from)) / 60000));
+
+/**
+ * The jobs of the run's newest attempt, empty when GitHub did not answer.
+ */
+const runJobs = async (context, run) => {
+    const { code, output } = await context.run("gh", ["api", `repos/${context.config.deployRepository}/actions/runs/${run.id}/jobs`], { allowFailure: true, quiet: true, timeoutMs: 60000 });
+    return code === 0 ? JSON.parse(output).jobs : [];
+};
+
+/**
+ * What a run that is not finished is doing: { summary, ciState }.
+ */
+const runProgress = (run, workflow, now = Date.now()) => {
+    if (!run) {
+        return { summary: "GitHub has not started the run yet", ciState: null };
+    }
+    const minutes = minutesBetween(run.run_started_at, now);
+    if (run.status === "in_progress") {
+        return { summary: `GitHub builds it, ${minutes} min so far`, ciState: "building" };
+    }
+    const slow = now - Date.parse(run.run_started_at) >= slowQueueMs;
+    return { summary: `waiting for a ${runnerSystems[workflow]} runner, ${minutes} min so far`, ciState: slow ? "queued" : null };
+};
+
+/**
+ * Why a finished run did not succeed: { summary, ciState }. GitHub cancels a job no runner picked up, such a job has
+ * neither a runner nor steps.
+ */
+const runFailure = (run, jobs, workflow) => {
+    const unsuccessful = jobs.filter((job) => job.conclusion !== "success" && job.conclusion !== "skipped");
+    const neverRan = unsuccessful.filter((job) => !job.runner_id && job.steps.length === 0);
+    if (neverRan.length > 0 && neverRan.length === unsuccessful.length) {
+        const waited = minutesBetween(neverRan[0].started_at, Date.parse(neverRan[0].completed_at));
+        return { summary: `GitHub had no ${runnerSystems[workflow]} runner for ${waited} min, nothing was built`, ciState: "no-runner" };
+    }
+    const failedStep = unsuccessful.flatMap((job) => job.steps).find((step) => step.conclusion === "failure");
+    const place = failedStep ? ` at "${failedStep.name}"` : "";
+    return { summary: `the CI build ended with ${run.conclusion}${place}`, ciState: "failed" };
+};
+
 /**
  * Waits until the workflow's run for the pushed commit finished, requires it to have succeeded.
  */
@@ -50,11 +95,17 @@ const waitForRun = async (context, workflow) => {
             context.log(state);
             reported = state;
         }
+        const { summary, ciState } = runProgress(run, workflow);
+        context.progress(summary, ciState);
         await sleep(pollIntervalMs, context.signal);
         run = await latestRun(context, workflow, commit);
     }
     context.require(`${workflow} finished within ${waitLimitMs / 3600000} h`, run?.status === "completed", run?.html_url ?? "no run");
-    context.require(`${workflow} succeeded`, run.conclusion === "success", `${run.conclusion}: ${run.html_url}`);
+    if (run.conclusion !== "success") {
+        context.require(`${workflow} succeeded`, false, `${run.conclusion}: ${run.html_url}`, runFailure(run, await runJobs(context, run), workflow));
+    }
+    context.check(`${workflow} succeeded`, true, run.html_url);
+    context.progress("downloading the package");
     return run;
 };
 
@@ -181,8 +232,8 @@ hdiutil detach mount >/dev/null
 rm nui-sftp.dmg`,
             { timeoutMs: 15 * 60 * 1000 },
         );
-        const bundle = await macOutput(context, `test -x "${macApp(config)}/Contents/MacOS/nui-sftp" && echo yes || echo no`);
-        context.check("bundle unpacked", bundle === "yes", macApp(config));
+        const bundle = await macOutput(context, `test -x "${macApp(context.source)}/Contents/MacOS/nui-sftp" && echo yes || echo no`);
+        context.check("bundle unpacked", bundle === "yes", macApp(context.source));
     },
 };
 
@@ -214,4 +265,4 @@ const windowsCiBuild = {
     },
 };
 
-export { archCiBuild, flatpakCiBuild, appImageCiBuild, macCiBuild, windowsCiBuild };
+export { runProgress, runFailure, archCiBuild, flatpakCiBuild, appImageCiBuild, macCiBuild, windowsCiBuild };

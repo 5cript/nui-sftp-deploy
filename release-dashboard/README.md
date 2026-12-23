@@ -20,12 +20,13 @@ target busy, or another heavy job running). Skip marks a step as done so depende
 to pending.
 
 The tests run what deploy CI built: you push `release/X.Y.Z` right after the review, each target waits for its workflow
-run on that commit and downloads the package (see [CI builds](#ci-builds)). With `--local-builds` every target builds
-here, on the Mac and in the Windows VM as before, and the push comes after the tests.
+run on that commit and downloads the package (see [CI builds](#ci-builds)). The deploy PR is opened right after the push,
+before the smoke tests; merging it stays locked until they are done. A target whose CI build does not arrive can be
+built locally instead (see [Local builds](#local-builds)).
 
 The five test targets are columns. "Run all" works through them in order, one heavy build at a time. Start on a column
 runs that target right away next to everything else: its steps still follow each other and advance by themselves, they
-ignore the heavy lock and the ordering behind the local builds, but never their dependencies. Reset on a column puts
+ignore the heavy lock and the ordering behind the local builds of other targets, but never their dependencies. Reset on a column puts
 all of its steps back to pending to run the target again. While a step of a target is expanded, the columns turn into a
 carousel (5cript-nui-components' carousel) with one target per page at full width; collapsing the last expanded step
 brings the columns back.
@@ -75,9 +76,9 @@ where it stopped and a new version starts fresh; a step that ran during the rest
 
 | Phase | Steps |
 |---|---|
-| Prepare | preflight, release assets, pull `main` (fast-forward only, a diverged `main` stops the run), branch `release/X.Y.Z` (an existing one must contain `main`), `prepare_release.mjs`, diff sanity checks, review and commit (you approve), then push the branch (you), or with `--local-builds` the tag checkout with submodules |
-| Test | Mac (wake, CI disk image, smoke, sleep), Arch package (CI package, smoke), Flatpak (CI bundle, manifest lint, installed copies, smoke), AppImage (CI build, update information, smoke), Windows VM (start, CI zip and installer, smoke, install/smoke/uninstall, shut down). With `--local-builds`: Mac (wake, local changes, build, smoke, sleep), Arch package (makepkg, smoke), Flatpak (build, lint, installed copies, smoke), AppImage (docker, build, update information, smoke), Windows VM (start, build, smoke, installer, install/smoke/uninstall, shut down) |
-| Publish | push the branch (only with `--local-builds`), open the PR "Release X.Y.Z", merge it (you) |
+| Prepare | preflight, release assets, pull `main` (fast-forward only, a diverged `main` stops the run), branch `release/X.Y.Z` (an existing one must contain `main`), `prepare_release.mjs`, diff sanity checks, review and commit (you approve), push the branch and open the PR "Release X.Y.Z" (you), the tag checkout with submodules (only while the Mac or Windows builds locally) |
+| Test | Mac (wake, CI disk image, smoke, sleep), Arch package (CI package, smoke), Flatpak (CI bundle, manifest lint, installed copies, smoke), AppImage (CI build, update information, smoke), Windows VM (start, CI zip and installer, smoke, install/smoke/uninstall, shut down). Built locally: Mac (wake, local changes, build, smoke, sleep), Arch package (makepkg, smoke), Flatpak (build, lint, installed copies, smoke), AppImage (docker, build, update information, smoke), Windows VM (start, build, smoke, installer, install/smoke/uninstall, shut down) |
+| Publish | merge the PR (you) |
 | After merge | update main, `flatpak/X.Y.Z` tag and push, AUR commit and push, Flathub branch, push and PR "Release X.Y.Z", local "Submodule Updates" commit, reinstall your Flathub copy if the test asked to remove it, wait for CI to put the AppImage and its .zsync on the GitHub release, add the Download section to the release notes and label the assets that are not downloads, turn that pre-release into the latest release (last) |
 
 Human steps show their command with a play button: it opens a terminal running the command, and closing the window
@@ -85,7 +86,7 @@ runs the step's check (the remote branch exists, the PR exists, the AUR reports 
 pushes or opens PRs itself.
 
 Heavy jobs of local builds (makepkg, flatpak build, AppImage build, Windows VM build) never overlap; the Mac build is
-remote and runs next to them. The Windows VM starts after the local builds (with CI builds right after the review) and
+remote and runs next to them. The Windows VM starts right after the review, or after the other targets' local builds, and
 is shut down again if it was off; the Mac goes back to sleep if it was asleep and nobody used it in the last two minutes.
 
 ## CI builds
@@ -102,12 +103,27 @@ every 30 s, up to 4 h), requires it to have succeeded and downloads the artifact
 | Mac | `macos.yml` | the disk image's `nui-sftp.app`, copied to `~/nui-release-test-ci` on the Mac |
 | Windows VM | `windows.yml` | the zip unpacked and the installer in `C:\nui-sftp-vm\release\ci` |
 
+While a step waits it shows what the run is doing, and after 5 minutes without a runner it highlights "Build locally".
+When a run fails, the step tells a job no runner picked up ("GitHub had no macOS runner for 15 min, nothing was built")
+from a build that broke, with the step it broke at. "Check CI again" looks at the run again after you restarted it on
+GitHub.
+
 A fix after the push is a new commit and a new push; the steps then wait for the runs on that commit. The merge to `main`
 builds everything again for the release assets and S4.
 
 ## Local builds
 
-With `--local-builds` every target builds from scratch: a reused build tree would test a toolchain the release does not pin (Nui's
+CI is the default; a local build is the fallback for a target whose CI build is late, broken or never got a runner.
+"Build locally" on the waiting or failed CI step, or "package from: local build" in the column header, switches that
+target only: a running step is stopped, the target's results are reset (the header asks first when its package was
+there already) and, if the target had begun, it starts over by itself with the steps of a local build. The tag checkout
+that the Mac and Windows builds need runs by itself, too. Switching back to CI works the same way. The choice is part of
+the release's state and survives a restart. `--local-builds` starts every target with a local build.
+
+A local build only covers the smoke test: the release files are built by CI after the merge, so a target without a
+runner still has no release file then. The Publish phase names the targets that were tested with a local build.
+
+Every local build starts from scratch: a reused build tree would test a toolchain the release does not pin (Nui's
 `NUI_EMSCRIPTEN_TAG` is a CMake cache variable, an old tree keeps its emsdk). The Arch package builds in a new
 directory, the Mac and the Windows VM remove `build/clang_release` and `build/install` before syncing, the Flatpak builds
 without flatpak-builder's module cache (`build_flatpak.sh --clean`) and the AppImage builder image is rebuilt from a
