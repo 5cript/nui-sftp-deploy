@@ -23,55 +23,45 @@ const checkTestMatrix = (context, testStepIds) => {
     context.check("test matrix", failed.length === 0, failed.length ? `failed: ${failed.join(", ")}` : "all passed or skipped", { warn: true });
 };
 
-/**
- * With CI builds the push comes before the tests, which download what deploy CI built from it.
- */
-const pushBranch = ({ testStepIds, beforeTests }) => ({
+const pushBranch = {
     id: "push-branch",
     irreversible: true,
-    phase: beforeTests ? "Prepare" : "Publish",
-    lane: beforeTests ? "prepare" : "publish",
+    phase: "Prepare",
+    lane: "prepare",
     kind: "manual",
     title: "Push the release branch",
-    description: beforeTests
-        ? "Pushes release/X.Y.Z to the deploy repo. Deploy CI builds every target from it, the tests wait for those builds and download them."
-        : "Pushes release/X.Y.Z to the deploy repo (deploy CI runs on release/** pushes).",
+    description: "Pushes release/X.Y.Z to the deploy repo. Deploy CI builds every target from it, the tests wait for those builds and download them; a target built locally does not need the push.",
     needs: ["review"],
-    after: beforeTests ? [] : testStepIds,
     command: ({ config }) => `git push -u origin ${releaseBranch(config)}`,
     check: async (context) => {
         const { config } = context;
-        if (!beforeTests) {
-            checkTestMatrix(context, testStepIds);
-        }
         const local = await context.capture("git", ["rev-parse", releaseBranch(config)]);
         const remote = await remoteRef(context, `refs/heads/${releaseBranch(config)}`);
         context.check("origin has the release commit", remote === local, remote ? `origin ${remote.slice(0, 10)}, local ${local.slice(0, 10)}` : "not pushed");
     },
-});
+};
 
-const deployPullRequest = (testStepIds) => ({
+const deployPullRequest = {
     id: "deploy-pr",
     irreversible: true,
-    phase: "Publish",
-    lane: "publish",
+    phase: "Prepare",
+    lane: "prepare",
     kind: "manual",
     title: "Open the deploy PR",
-    description: "PR \"Release X.Y.Z\" against main, no description.",
+    description: "PR \"Release X.Y.Z\" against main, no description. Opened before the smoke tests, merged after them.",
     needs: ["push-branch"],
     command: ({ config }) => `gh pr create -R ${config.deployRepository} --base main --head ${releaseBranch(config)} --title "${prTitle(config)}" --body ""`,
     check: async (context) => {
         const { config } = context;
-        checkTestMatrix(context, testStepIds);
         const pullRequest = await findPullRequest(context, config.deployRepository, releaseBranch(config));
         if (pullRequest) {
             context.setData({ deployPr: pullRequest });
         }
         context.check("PR exists", Boolean(pullRequest), pullRequest ? `#${pullRequest.number} ${pullRequest.title} (${pullRequest.state})` : "");
     },
-});
+};
 
-const deployMerge = {
+const deployMerge = (testStepIds) => ({
     id: "deploy-merge",
     irreversible: true,
     phase: "Publish",
@@ -84,6 +74,7 @@ const deployMerge = {
     needs: ["deploy-pr"],
     check: async (context) => {
         const { config, data } = context;
+        checkTestMatrix(context, testStepIds);
         const view = JSON.parse(
             await context.capture("gh", ["pr", "view", String(data.deployPr.number), "-R", config.deployRepository, "--json", "state,mergeCommit,statusCheckRollup,autoMergeRequest,url"]),
         );
@@ -96,7 +87,7 @@ const deployMerge = {
         }
         context.check("PR merged", view.state === "MERGED", view.state === "MERGED" ? view.mergeCommit.oid.slice(0, 10) : `${view.state}${view.autoMergeRequest ? ", auto-merge on" : ""}`);
     },
-};
+});
 
 const updateMain = {
     id: "main-update",

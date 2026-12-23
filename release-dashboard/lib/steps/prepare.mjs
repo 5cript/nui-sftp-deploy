@@ -328,8 +328,9 @@ const tagCheckout = {
     phase: "Prepare",
     lane: "prepare",
     kind: "auto",
+    onDemand: true,
     title: "Tag checkout",
-    description: "checkout/nui-sftp at the tag with all submodules; every test builds from it.",
+    description: "checkout/nui-sftp at the tag with all submodules; the local Mac and Windows builds are synced from it.",
     needs: ["prepare"],
     run: async (context) => {
         const { config } = context;

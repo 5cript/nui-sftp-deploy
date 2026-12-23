@@ -4,7 +4,7 @@ import { join } from "node:path";
 const maximumLogLines = 3000;
 const defaultSettings = { buildParallelLevel: 4, headless: false, keepMacAwake: false, alarmEnabled: true, alarmVolume: 20, alarmSound: "chime", swapFlathubCopy: false };
 
-const emptyStep = () => ({ status: "pending", startedAt: null, endedAt: null, summary: "", checks: [], screenshots: [], runs: 0 });
+const emptyStep = () => ({ status: "pending", startedAt: null, endedAt: null, summary: "", ciState: null, checks: [], screenshots: [], runs: 0 });
 
 /**
  * Release state persisted to state.json, step logs kept in memory and in one file per step. Every change is
@@ -111,6 +111,18 @@ class StateStore {
         }
         appendFileSync(this.logPath(id), `${stamped}\n`);
         this.broadcast({ type: "log", id, line: stamped });
+    }
+
+    /**
+     * Where a test target's package comes from, "ci" or "local". Only a choice that differs from the default is kept.
+     */
+    sourceOf(target) {
+        return this.state.data.packageSources?.[target] ?? this.config.defaultSource;
+    }
+
+    setSource(target, source) {
+        const { [target]: _previous, ...others } = this.state.data.packageSources ?? {};
+        this.setData({ packageSources: source === this.config.defaultSource ? others : { ...others, [target]: source } });
     }
 
     setData(changes) {

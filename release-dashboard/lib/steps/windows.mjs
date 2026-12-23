@@ -231,7 +231,7 @@ const windowsSmoke = {
     description: "Runs nui-sftp.exe from the unpacked CI zip (or the local build's build\\install) on the guest desktop with a test profile, WebView2's DevTools tunnelled here and the local test server tunnelled there.",
     needs: ["win-build"],
     run: (context) =>
-        smokeWindows(context, context.config.ciBuilds ? `${ciDirectory}\\nui-sftp\\bin` : "C:\\src\\nui-sftp\\build\\install\\bin", "nui-sftp-release-build"),
+        smokeWindows(context, context.source === "ci" ? `${ciDirectory}\\nui-sftp\\bin` : "C:\\src\\nui-sftp\\build\\install\\bin", "nui-sftp-release-build"),
 };
 
 const installerName = (config) => `nui-sftp-windows-x86_64_${config.version}-setup.exe`;
@@ -239,7 +239,7 @@ const installerName = (config) => `nui-sftp-windows-x86_64_${config.version}-set
 /**
  * Where the installer is in the guest: downloaded from CI, or built by win-installer.
  */
-const installerPath = (config) => (config.ciBuilds ? `${ciDirectory}\\${installerName(config)}` : `${guestRelease}\\deploy\\build\\${installerName(config)}`);
+const installerPath = ({ config, source }) => (source === "ci" ? `${ciDirectory}\\${installerName(config)}` : `${guestRelease}\\deploy\\build\\${installerName(config)}`);
 
 const windowsInstaller = {
     id: "win-installer",
@@ -292,7 +292,7 @@ const windowsInstalled = {
         }
         await powerShell(
             context,
-            `Start-Process -Wait -FilePath '${installerPath(config)}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'`,
+            `Start-Process -Wait -FilePath '${installerPath(context)}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'`,
         );
         context.require("installed", (await powerShellOutput(context, `Test-Path '${programDirectory}\\bin\\nui-sftp.exe'`)) === "True");
         const installedFiles = await powerShellOutput(context, fileListScript);

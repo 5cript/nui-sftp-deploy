@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { buildPipeline, targets, targetStepIds } from "./pipeline.mjs";
 import { runCommand, startProcess, shellQuote } from "./process.mjs";
 
 const satisfiedStatuses = new Set(["passed", "warning", "skipped"]);
@@ -11,25 +12,37 @@ const lockedPhases = new Set(["Publish", "After merge"]);
 /**
  * Thrown by ctx.require: ends the step as failed with a readable reason instead of a stack trace.
  */
-class StepFailure extends Error {}
+class StepFailure extends Error {
+    constructor(message, ciState = null) {
+        super(message);
+        this.ciState = ciState;
+    }
+}
 
 /**
  * Executes steps, alone or as "run all", which keeps advancing whenever a step finishes or a human gate passes.
  * Steps on the same lane never overlap, heavy steps (local builds, the VM build) never overlap each other. A test
  * target (group) started on its own runs in parallel: its steps advance by themselves and ignore the heavy lock and
- * the "after" ordering, but still follow each other and still need their dependencies.
+ * the ordering behind other targets, but still follow each other and still need their dependencies. A target whose
+ * package source was switched also advances by itself, but its heavy build waits for the others.
  */
 class Runner {
-    constructor(config, store, steps) {
+    constructor(config, store) {
         this.config = config;
         this.store = store;
-        this.steps = steps;
-        this.stepById = new Map(steps.map((step) => [step.id, step]));
         this.running = new Map();
         this.autoAdvance = false;
         this.parallelGroups = new Set();
+        this.followUpGroups = new Set();
+        this.switchingGroups = new Set();
         this.pollTimers = new Map();
-        this.groups = [...new Set(steps.map((step) => this.groupOf(step)).filter(Boolean))];
+        this.groups = Object.keys(targets);
+        this.loadSteps();
+    }
+
+    loadSteps() {
+        this.steps = buildPipeline((target) => this.store.sourceOf(target));
+        this.stepById = new Map(this.steps.map((step) => [step.id, step]));
     }
 
     /**
@@ -44,6 +57,21 @@ class Runner {
         return group !== null && this.parallelGroups.has(group);
     }
 
+    /**
+     * Whether the step's target runs by itself, without "run all".
+     */
+    advancesAlone(step) {
+        const group = this.groupOf(step);
+        return group !== null && (this.parallelGroups.has(group) || this.followUpGroups.has(group));
+    }
+
+    /**
+     * An on-demand step (the tag checkout) runs as soon as a target that advances by itself needs it.
+     */
+    isDemanded(step) {
+        return step.onDemand === true && this.steps.some((other) => this.advancesAlone(other) && this.status(other.id) === "pending" && other.needs?.includes(step.id));
+    }
+
     status(id) {
         return this.store.step(id).status;
     }
@@ -52,10 +80,13 @@ class Runner {
         return step.visible ? step.visible(this.store.state.data) : true;
     }
 
+    /**
+     * Dependencies met and nothing left to wait for; a target that advances by itself only waits for its own steps.
+     */
     isReady(step) {
-        const needsMet = this.needsMet(step);
-        const afterMet = (step.after ?? []).every((id) => this.isSettled(id));
-        return needsMet && afterMet;
+        const alone = this.advancesAlone(step);
+        const waitsFor = (step.after ?? []).filter((id) => !alone || this.groupOf(this.stepById.get(id)) === this.groupOf(step));
+        return this.needsMet(step) && waitsFor.every((id) => this.isSettled(id));
     }
 
     /**
@@ -96,17 +127,30 @@ class Runner {
         return !this.isVisible(step) || (step.needs ?? []).some((need) => this.status(need) === "failed" || (this.status(need) === "pending" && this.isSettled(need, seen)));
     }
 
-    isBlockedByResources(step) {
-        for (const [id] of this.running) {
-            const other = this.stepById.get(id);
-            if (other.lane === step.lane) {
-                return true;
-            }
-            if (step.heavy && other.heavy && !this.isParallel(step) && !this.isParallel(other)) {
-                return true;
-            }
+    runningSteps() {
+        return [...this.running.values()].map(({ step }) => step);
+    }
+
+    /**
+     * The running heavy step this one has to wait for.
+     */
+    heavyBlocker(step) {
+        if (!step.heavy || this.isParallel(step)) {
+            return null;
         }
-        return false;
+        return this.runningSteps().find((other) => other.heavy && other.id !== step.id && !this.isParallel(other)) ?? null;
+    }
+
+    isBlockedByResources(step) {
+        return this.switchingGroups.has(this.groupOf(step)) || this.runningSteps().some((other) => other.lane === step.lane) || this.heavyBlocker(step) !== null;
+    }
+
+    /**
+     * Pending steps that start once another heavy build is done, with that build's title.
+     */
+    queuedBehind() {
+        const queued = this.steps.filter((step) => this.status(step.id) === "pending" && (this.autoAdvance || this.advancesAlone(step)) && this.heavyBlocker(step) && this.isReady(step));
+        return Object.fromEntries(queued.map((step) => [step.id, this.heavyBlocker(step).title]));
     }
 
     /**
@@ -162,6 +206,7 @@ class Runner {
         }
         this.autoAdvance = false;
         this.parallelGroups.clear();
+        this.followUpGroups.clear();
         const keep = this.resetAllKeeps();
         for (const step of this.steps) {
             if (!keep.has(step.id) && this.status(step.id) !== "pending") {
@@ -185,6 +230,9 @@ class Runner {
             return {
                 id: group,
                 parallel: this.parallelGroups.has(group),
+                source: this.store.sourceOf(group),
+                place: targets[group].place,
+                localTime: targets[group].localTime,
                 running,
                 startable:
                     !this.parallelGroups.has(group) &&
@@ -205,6 +253,7 @@ class Runner {
             testsDone: this.testsDone(),
             resetAllKeeps: [...this.resetAllKeeps()],
             watch: this.watchState(),
+            queuedBehind: this.queuedBehind(),
         });
     }
 
@@ -213,13 +262,13 @@ class Runner {
         return {
             version: this.config.version,
             deployRoot: this.config.deployRoot,
-            ciBuilds: this.config.ciBuilds,
             autoAdvance: this.autoAdvance,
             running: [...this.running.keys()],
             groups: this.groupInfo(),
             testsDone: this.testsDone(),
             resetAllKeeps: [...this.resetAllKeeps()],
             watch: this.watchState(),
+            queuedBehind: this.queuedBehind(),
             settings: this.store.state.settings,
             data,
             steps: this.steps.map((step) => ({
@@ -235,10 +284,15 @@ class Runner {
                 command: step.command ? step.command(this.makeContext(step, null)) : null,
                 actionLabel: step.actionLabel ?? null,
                 group: this.groupOf(step),
+                buildSource: this.isBuildStep(step) ? this.store.sourceOf(this.groupOf(step)) : null,
                 runnable: this.isRunnable(step),
                 state: this.store.step(step.id),
             })),
         };
+    }
+
+    isBuildStep(step) {
+        return targets[this.groupOf(step)]?.buildId === step.id;
     }
 
     makeContext(step, controller) {
@@ -249,6 +303,7 @@ class Runner {
         const context = {
             config,
             step,
+            source: this.groupOf(step) ? store.sourceOf(this.groupOf(step)) : null,
             signal: controller?.signal,
             get settings() {
                 return store.state.settings;
@@ -271,10 +326,22 @@ class Runner {
                 log(`${ok ? "OK  " : warn ? "WARN" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
                 return ok;
             },
-            require: (name, ok, detail = "") => {
+            /**
+             * Ends the step as failed unless ok. failure replaces the summary and tells how the CI run ended.
+             */
+            require: (name, ok, detail = "", failure = {}) => {
                 context.check(name, ok, detail);
                 if (!ok) {
-                    throw new StepFailure(`${name}${detail ? `: ${detail}` : ""}`);
+                    throw new StepFailure(failure.summary ?? `${name}${detail ? `: ${detail}` : ""}`, failure.ciState);
+                }
+            },
+            /**
+             * What the CI run is doing while the step waits for it, shown as the step's summary.
+             */
+            progress: (summary, ciState = null) => {
+                const state = store.step(id);
+                if (state.summary !== summary || state.ciState !== ciState) {
+                    store.updateStep(id, { summary, ciState });
                 }
             },
             screenshot: (name, buffer) => {
@@ -299,7 +366,8 @@ class Runner {
             return;
         }
         const controller = new AbortController();
-        this.running.set(id, controller);
+        const finished = Promise.withResolvers();
+        this.running.set(id, { step, controller, finished: finished.promise });
         const previous = this.store.step(id);
         const runs = previous.runs + 1;
         this.store.updateStep(id, {
@@ -307,6 +375,7 @@ class Runner {
             startedAt: new Date().toISOString(),
             endedAt: null,
             summary: "",
+            ciState: null,
             checks: mode === "approve" ? previous.checks : [],
             runs,
         });
@@ -314,6 +383,7 @@ class Runner {
         const context = this.makeContext(step, controller);
         let status;
         let summary = "";
+        let ciState = null;
         try {
             const action = mode === "approve" ? step.approve : step.kind === "auto" || step.kind === "review" ? step.run : step.check;
             const result = (await action(context)) ?? {};
@@ -330,6 +400,7 @@ class Runner {
             }
         } catch (error) {
             const stopped = controller.signal.aborted;
+            ciState = stopped ? null : (error.ciState ?? null);
             status = step.kind === "auto" || stopped ? "failed" : "waiting";
             summary = stopped ? "stopped" : error instanceof StepFailure ? error.message : error.message.split("\n")[0];
             if (/gpg failed to sign|signing failed/.test(error.output ?? "")) {
@@ -343,8 +414,9 @@ class Runner {
             }
         }
         this.running.delete(id);
-        this.store.updateStep(id, { status, summary, endedAt: new Date().toISOString() });
+        this.store.updateStep(id, { status, summary, ciState, endedAt: new Date().toISOString() });
         this.store.log(id, `---- ${status}${summary ? `: ${summary}` : ""} ----`);
+        finished.resolve();
         this.tick();
     }
 
@@ -380,22 +452,69 @@ class Runner {
             return { error: `${group} has a running step or nothing to reset` };
         }
         this.parallelGroups.delete(group);
-        for (const step of this.steps.filter((candidate) => this.groupOf(candidate) === group)) {
-            this.store.resetStep(step.id);
-            this.store.log(step.id, "---- reset with its target ----");
+        this.followUpGroups.delete(group);
+        this.resetTarget(group, "reset with its target");
+        this.tick();
+        return { ok: true };
+    }
+
+    /**
+     * Puts the steps of both package sources back to pending, so nothing of the other one is left over.
+     */
+    resetTarget(group, reason) {
+        for (const id of targetStepIds(group)) {
+            if (this.status(id) !== "pending") {
+                this.store.resetStep(id);
+                this.store.log(id, `---- ${reason} ----`);
+            }
         }
+    }
+
+    /**
+     * Tests a target with the package from CI or from a local build. Its running step is stopped, its results are reset
+     * and, when the target had begun, it starts over by itself.
+     */
+    async setSource(group, source) {
+        if (!this.groups.includes(group)) {
+            return { error: `no test target ${group}` };
+        }
+        if (this.switchingGroups.has(group)) {
+            return { error: `${group} is being switched already` };
+        }
+        if (this.store.sourceOf(group) === source) {
+            return { ok: true };
+        }
+        const begun = this.groupSteps(group).some((step) => this.status(step.id) !== "pending");
+        this.switchingGroups.add(group);
+        try {
+            const running = this.groupSteps(group).filter((step) => this.running.has(step.id)).map((step) => this.running.get(step.id));
+            running.forEach(({ controller }) => controller.abort());
+            await Promise.all(running.map(({ finished }) => finished));
+            this.parallelGroups.delete(group);
+            this.followUpGroups.delete(group);
+            this.store.setSource(group, source);
+            this.loadSteps();
+            this.resetTarget(group, `reset, package from ${source === "ci" ? "CI" : "a local build"} now`);
+            if (begun) {
+                this.followUpGroups.add(group);
+            }
+        } finally {
+            this.switchingGroups.delete(group);
+        }
+        this.store.broadcast({ type: "pipeline" });
         this.tick();
         return { ok: true };
     }
 
     stop(id) {
-        this.running.get(id)?.abort();
+        this.running.get(id)?.controller.abort();
     }
 
     stopGroup(group) {
         this.parallelGroups.delete(group);
+        this.followUpGroups.delete(group);
         for (const step of this.groupSteps(group)) {
-            this.running.get(step.id)?.abort();
+            this.stop(step.id);
         }
         this.broadcastRunnable();
     }
@@ -403,7 +522,8 @@ class Runner {
     stopAll() {
         this.autoAdvance = false;
         this.parallelGroups.clear();
-        for (const controller of this.running.values()) {
+        this.followUpGroups.clear();
+        for (const { controller } of this.running.values()) {
             controller.abort();
         }
         this.store.broadcast({ type: "auto", autoAdvance: false });
@@ -441,18 +561,17 @@ class Runner {
             if (!this.isVisible(step) || this.status(step.id) !== "pending" || this.running.has(step.id)) {
                 continue;
             }
-            const parallel = this.isParallel(step);
-            if (!this.autoAdvance && !parallel) {
+            if (!this.autoAdvance && !this.advancesAlone(step) && !this.isDemanded(step)) {
                 continue;
             }
-            const ready = parallel ? this.needsMet(step) : this.isReady(step);
-            if (ready && !this.isBlockedByResources(step) && !this.isLocked(step)) {
+            if (this.isReady(step) && !this.isBlockedByResources(step) && !this.isLocked(step)) {
                 this.execute(step.id);
             }
         }
-        for (const group of this.parallelGroups) {
+        for (const group of [...this.parallelGroups, ...this.followUpGroups]) {
             if (this.groupSteps(group).every((step) => this.isSettled(step.id))) {
                 this.parallelGroups.delete(group);
+                this.followUpGroups.delete(group);
             }
         }
         this.schedulePolls();

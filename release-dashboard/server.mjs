@@ -5,14 +5,13 @@ import { extname, join, normalize } from "node:path";
 import { parseConfig } from "./lib/config.mjs";
 import { StateStore } from "./lib/state.mjs";
 import { Runner } from "./lib/runner.mjs";
-import { buildPipeline } from "./lib/pipeline.mjs";
+import { allStepIds } from "./lib/pipeline.mjs";
 import { shellQuote } from "./lib/process.mjs";
 import { availableSounds } from "./lib/sounds.mjs";
 
 const config = parseConfig();
-const steps = buildPipeline(config);
-const store = new StateStore(config, steps.map((step) => step.id));
-const runner = new Runner(config, store, steps);
+const store = new StateStore(config, allStepIds());
+const runner = new Runner(config, store);
 // A gate that waited when the dashboard stopped (the PR merge) is watched again right away.
 runner.schedulePolls();
 
@@ -135,6 +134,9 @@ const server = createServer(async (request, response) => {
         } else if (path.match(/^\/api\/groups\/[\w-]+\/(start|reset|stop)$/)) {
             const [, , , group, action] = path.split("/");
             sendJson(response, 200, action === "start" ? runner.startGroup(group) : action === "reset" ? runner.resetGroup(group) : (runner.stopGroup(group), { ok: true }));
+        } else if (path.match(/^\/api\/groups\/[\w-]+\/(ci|local)$/)) {
+            const [, , , group, source] = path.split("/");
+            sendJson(response, 200, await runner.setSource(group, source));
         } else if (path === "/api/reset-all") {
             sendJson(response, 200, runner.resetAll());
         } else if (path === "/api/run-all") {

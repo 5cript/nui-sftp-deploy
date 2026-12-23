@@ -5,10 +5,10 @@ const laneNames = {
     appimage: "AppImage",
     windows: "Windows VM",
 };
-const phaseNotes = (ciBuilds) => ({
-    Publish: ciBuilds ? "Your turn: open the PR, merge it" : "Your turn: push, open the PR, merge it",
+const phaseNotes = {
+    Publish: "Your turn: merge the PR once the tests are done",
     "After merge": "AUR and Flathub: prepared here, pushed by you",
-});
+};
 const statusMarks = { passed: "✓", warning: "!", failed: "✕", waiting: "✋", skipped: "–", pending: "", running: "" };
 const humanKinds = new Set(["manual", "gate", "review"]);
 
@@ -16,6 +16,7 @@ let snapshot = null;
 const elements = new Map();
 const groupHeaders = new Map();
 const lockNotes = [];
+let localBuildNote = null;
 
 /**
  * A soft two-note bell made with Web Audio (no sound file): sine partials, short attack, long decay, played twice.
@@ -115,7 +116,7 @@ const ringFor = (step, state) => {
     const testNeedsYou = step.phase === "Test" && runEnded && status === "waiting" && before !== "waiting";
     const changed = before !== undefined && before !== status;
     const arrivedAtPush = changed && step.id === "push-branch" && status === "waiting";
-    const merged = changed && step.id === "deploy-merge" && status === "passed";
+    const merged = changed && step.id === "deploy-merge" && (status === "passed" || status === "warning");
     if ((testFailed || testNeedsYou || arrivedAtPush || merged) && Date.now() - lastRing > 5000) {
         lastRing = Date.now();
         chime.play(snapshot.settings.alarmVolume, snapshot.settings.alarmSound);
@@ -324,6 +325,18 @@ const renderDiff = (text) => {
     return pre;
 };
 
+/**
+ * A step that waits for CI, or whose CI build is missing, can be swapped for a local build.
+ */
+const offersLocalBuild = (step) => step.buildSource === "ci" && (step.state.status === "running" || step.state.status === "failed");
+
+const runLabel = (step) => {
+    if (step.state.status === "pending") {
+        return "Run";
+    }
+    return step.buildSource === "ci" && step.state.status === "failed" ? "Check CI again" : "Rerun";
+};
+
 const stepActions = (step) => {
     const state = step.state;
     const buttons = [];
@@ -338,6 +351,20 @@ const stepActions = (step) => {
                 post(`/api/steps/${step.id}/${name}`);
             },
         });
+    if (offersLocalBuild(step)) {
+        const target = snapshot.groups.find((info) => info.id === step.group);
+        buttons.push(
+            components.button("Build locally", {
+                variant: state.ciState === "no-runner" || state.ciState === "queued" ? "primary" : "regular",
+                title: `Build this target ${target.place} instead (about ${target.localTime}) and test that`,
+                onClick: (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    post(`/api/groups/${step.group}/local`);
+                },
+            }),
+        );
+    }
     if (state.status === "running") {
         buttons.push(action("Stop", "stop", { variant: "danger" }));
         return buttons;
@@ -358,7 +385,7 @@ const stepActions = (step) => {
         buttons.push(toggle);
     }
     if (step.kind === "auto") {
-        buttons.push(action(state.status === "pending" ? "Run" : "Rerun", "run", { disabled: blocked }));
+        buttons.push(action(runLabel(step), "run", { disabled: blocked }));
     } else if (step.kind === "review") {
         if (state.status === "waiting") {
             buttons.push(action(step.actionLabel ?? "Approve", "approve", { variant: "primary" }));
@@ -457,6 +484,19 @@ const stepBody = (step) => {
     return parts;
 };
 
+const summaryText = (step) => {
+    const { status, summary } = step.state;
+    const watch = snapshot.watch?.[step.id];
+    if (watch?.active) {
+        return `watching, checks every ${Math.round(watch.intervalMs / 1000)} s${summary ? ` (${summary})` : ""}`;
+    }
+    if (summary || status !== "pending") {
+        return summary || status;
+    }
+    const blocker = snapshot.queuedBehind?.[step.id];
+    return blocker ? `waits for ${blocker}, one heavy build at a time` : "";
+};
+
 const updateStep = (step) => {
     const entry = elements.get(step.id);
     if (!entry) {
@@ -465,7 +505,7 @@ const updateStep = (step) => {
     const { root, head } = entry;
     const state = step.state;
     const isOpen = openSteps.has(step.id);
-    root.className = `script-nui-collapsible step status-${state.status}${humanKinds.has(step.kind) ? " human" : ""}${step.visible ? "" : " hidden"}`;
+    root.className = `script-nui-collapsible step status-${state.status}${offersLocalBuild(step) ? " with-fallback" : ""}${humanKinds.has(step.kind) ? " human" : ""}${step.visible ? "" : " hidden"}`;
     if (root.open !== isOpen) {
         root.open = isOpen;
     }
@@ -479,9 +519,7 @@ const updateStep = (step) => {
     } else {
         icon.textContent = statusMarks[state.status] ?? "";
     }
-    head.querySelector(".summary").textContent = watching
-        ? `watching, checks every ${Math.round(snapshot.watch[step.id].intervalMs / 1000)} s${state.summary ? ` (${state.summary})` : ""}`
-        : state.summary || (state.status === "pending" ? "" : state.status);
+    head.querySelector(".summary").textContent = summaryText(step);
     head.querySelector(".duration").textContent = formatDuration(state);
     head.querySelector(".actions").replaceChildren(...stepActions(step));
     if (isOpen) {
@@ -503,6 +541,9 @@ const buildStep = (step) => {
     const badges = head.querySelector(".badges");
     if (humanKinds.has(step.kind)) {
         badges.append(components.pill(step.kind === "gate" ? "you merge" : step.kind === "review" ? "you review" : "you run", { selected: true }));
+    }
+    if (step.buildSource === "local") {
+        badges.append(components.pill("local", { selected: true }));
     }
     if (step.heavy) {
         badges.append(components.pill("heavy"));
@@ -532,18 +573,23 @@ const buildStep = (step) => {
 const renderAll = () => {
     document.getElementById("version").textContent = snapshot.version;
     document.title = `nui-sftp ${snapshot.version} release`;
-    document.getElementById("deploy-root").textContent = `${snapshot.deployRoot}, ${snapshot.ciBuilds ? "testing CI builds" : "local builds"}`;
+    document.getElementById("deploy-root").textContent = snapshot.deployRoot;
     const container = document.getElementById("phases");
     elements.clear();
     lockNotes.length = 0;
+    localBuildNote = null;
     const phases = [...new Set(snapshot.steps.map((step) => step.phase))];
     container.replaceChildren(
         ...phases.map((phase) => {
             const steps = snapshot.steps.filter((step) => step.phase === phase);
             const section = element("section", { class: "phase" }, [element("h2", { textContent: phase })]);
-            const handover = phaseNotes(snapshot.ciBuilds)[phase];
+            const handover = phaseNotes[phase];
             if (handover) {
                 section.append(element("div", { class: "handover" }, [components.messageStrip(handover, "primary")]));
+            }
+            if (phase === "Publish") {
+                localBuildNote = element("div", { class: "handover" });
+                section.append(localBuildNote);
             }
             if (phase === "Publish" || phase === "After merge") {
                 const note = element("div", { class: "handover lock-note" }, [
@@ -646,6 +692,66 @@ const layoutLanes = (openedGroup = null) => {
     setLanePage(openedGroup ? lanes.groups.indexOf(openedGroup) : lanes.page);
 };
 
+// The package source a target is about to switch to, while the page asks whether its results may go.
+const confirmingSource = new Map();
+
+const confirmSource = (info) => {
+    const next = confirmingSource.get(info.id);
+    const decide = (switchIt) => () => {
+        confirmingSource.delete(info.id);
+        if (switchIt) {
+            post(`/api/groups/${info.id}/${next}`);
+        }
+        updateGroups();
+    };
+    const question = next === "local" ? `Build ${info.place} and test again?` : "Go back to the CI package and test again?";
+    return element("div", { class: "confirm-source" }, [
+        element("p", { textContent: `${question} This target's results are reset.` }),
+        element("div", {}, [components.button(next === "local" ? "Build locally" : "Use CI build", { variant: "primary", onClick: decide(true) }), components.button("Keep", { onClick: decide(false) })]),
+    ]);
+};
+
+/**
+ * Where the target's package comes from: deploy CI or a local build. Leaving a package that is tested already asks first.
+ */
+const packageSource = (info) => {
+    if (confirmingSource.has(info.id)) {
+        return confirmSource(info);
+    }
+    const hasPackage = snapshot.steps.some((step) => step.group === info.id && step.buildSource && ["passed", "warning"].includes(step.state.status));
+    const choice = (source, label) => {
+        const button = element("button", {
+            type: "button",
+            textContent: label,
+            onclick: () => {
+                if (info.source === source) {
+                    return;
+                }
+                if (hasPackage) {
+                    confirmingSource.set(info.id, source);
+                    updateGroups();
+                } else {
+                    post(`/api/groups/${info.id}/${source}`);
+                }
+            },
+        });
+        button.setAttribute("aria-pressed", String(info.source === source));
+        return button;
+    };
+    return element("div", { class: "package-source" }, ["package from", choice("ci", "CI"), choice("local", "local build")]);
+};
+
+/**
+ * Names the targets whose smoke test did not cover what CI builds for the release.
+ */
+const updateLocalBuildNote = () => {
+    const local = snapshot.groups.filter((info) => info.source === "local").map((info) => laneNames[info.id]);
+    localBuildNote.hidden = local.length === 0 || snapshot.testsDone === false;
+    localBuildNote.replaceChildren(
+        components.messageStrip(`Tested with a local build: ${local.join(", ")}. The release files still come from CI after the merge, so check that those runs succeed.`, "warning"),
+    );
+};
+
 /**
  * Column headers of the test targets: Start runs the target next to everything else, Reset puts it back to pending.
  */
@@ -671,6 +777,7 @@ const updateGroups = () => {
                     title: info.resettable ? "Put every step of this target back to pending to run it again" : "Running, or nothing to reset",
                 }),
             ]),
+            packageSource(info),
         );
     }
 };
@@ -679,6 +786,7 @@ const updateLock = () => {
     for (const note of lockNotes) {
         note.hidden = snapshot.testsDone !== false;
     }
+    updateLocalBuildNote();
     document.getElementById("reset-all").disabled = (snapshot.running ?? []).length > 0;
 };
 
@@ -725,7 +833,13 @@ const renderHeader = () => {
 };
 
 const loadSnapshot = async () => {
-    snapshot = await (await fetch("/api/state")).json();
+    showSnapshot(await (await fetch("/api/state")).json());
+};
+
+const hasSameSteps = (fresh) => fresh.steps.map((step) => `${step.id} ${step.buildSource}`).join() === snapshot.steps.map((step) => `${step.id} ${step.buildSource}`).join();
+
+const showSnapshot = (fresh) => {
+    snapshot = fresh;
     for (const step of snapshot.steps) {
         if (step.state.status !== "running") {
             settledStatus.set(step.id, step.state.status);
@@ -760,6 +874,9 @@ const connectEvents = () => {
         }
         if (event.type === "step") {
             const step = snapshot.steps.find((candidate) => candidate.id === event.id);
+            if (!step) {
+                return;
+            }
             step.state = event.step;
             ringFor(step, event.step);
             updateStep(step);
@@ -775,6 +892,10 @@ const connectEvents = () => {
             }
         } else if (event.type === "data" || event.type === "settings") {
             const fresh = await (await fetch("/api/state")).json();
+            if (!hasSameSteps(fresh)) {
+                showSnapshot(fresh);
+                return;
+            }
             snapshot.data = fresh.data;
             snapshot.settings = fresh.settings;
             snapshot.groups = fresh.groups;
@@ -791,6 +912,8 @@ const connectEvents = () => {
             updateGroups();
             updateLock();
             renderHeader();
+        } else if (event.type === "pipeline") {
+            await loadSnapshot();
         } else if (event.type === "auto") {
             snapshot.autoAdvance = event.autoAdvance;
             renderHeader();
@@ -801,9 +924,11 @@ const connectEvents = () => {
             snapshot.resetAllKeeps = event.resetAllKeeps;
             const watchChanged = JSON.stringify(snapshot.watch) !== JSON.stringify(event.watch);
             snapshot.watch = event.watch;
+            const previouslyQueued = snapshot.queuedBehind ?? {};
+            snapshot.queuedBehind = event.queuedBehind;
             for (const step of snapshot.steps) {
                 const runnable = event.runnable[step.id];
-                if (step.runnable !== runnable || (watchChanged && event.watch?.[step.id])) {
+                if (step.runnable !== runnable || previouslyQueued[step.id] !== event.queuedBehind[step.id] || (watchChanged && event.watch?.[step.id])) {
                     step.runnable = runnable;
                     updateStep(step);
                 }
@@ -877,6 +1002,10 @@ setInterval(async () => {
     }
     try {
         const fresh = await (await fetch("/api/state")).json();
+        if (!hasSameSteps(fresh)) {
+            showSnapshot(fresh);
+            return;
+        }
         for (const step of fresh.steps) {
             const existing = snapshot.steps.find((candidate) => candidate.id === step.id);
             if (existing && JSON.stringify(existing.state) !== JSON.stringify(step.state)) {
@@ -884,7 +1013,7 @@ setInterval(async () => {
                 updateStep(existing);
             }
         }
-        Object.assign(snapshot, { data: fresh.data, settings: fresh.settings, groups: fresh.groups, testsDone: fresh.testsDone, resetAllKeeps: fresh.resetAllKeeps, running: fresh.running, autoAdvance: fresh.autoAdvance, watch: fresh.watch });
+        Object.assign(snapshot, { data: fresh.data, settings: fresh.settings, groups: fresh.groups, testsDone: fresh.testsDone, resetAllKeeps: fresh.resetAllKeeps, running: fresh.running, autoAdvance: fresh.autoAdvance, watch: fresh.watch, queuedBehind: fresh.queuedBehind });
         updateGroups();
         updateLock();
         renderHeader();

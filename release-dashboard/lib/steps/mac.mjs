@@ -15,7 +15,7 @@ const ciDirectory = "$HOME/nui-release-test-ci";
 /**
  * The bundle the smoke test starts: the one CI built, unpacked from its disk image, or the local build's.
  */
-const macApp = (config) => (config.ciBuilds ? `${ciDirectory}/nui-sftp.app` : `${installTree}/nui-sftp.app`);
+const macApp = (source) => (source === "ci" ? `${ciDirectory}/nui-sftp.app` : `${installTree}/nui-sftp.app`);
 
 /**
  * Runs a bash script (stdin) on the Mac through test-vm/macos/lib.sh's mac_ssh.
@@ -205,7 +205,7 @@ const macSmoke = {
         await withTestServer(context, async (server) => {
             await writeMacProfile(context, server);
             context.check("test profile", true, `${config.testSession} via the Mac's 127.0.0.1:${server.port}`);
-            await macShell(context, launchScript(port, macApp(config)));
+            await macShell(context, launchScript(port, macApp(context.source)));
             const sshOptions = (await context.capture("bash", ["-c", `source "${config.macScripts}/lib.sh"; printf '%s\\n' "\${SSH_OPTS[@]}"; echo "$MAC_USER@$MAC_HOST"`])).split("\n");
             const destination = sshOptions.pop();
             const forwards = ["-L", `${port}:127.0.0.1:${port}`, "-R", `${server.port}:127.0.0.1:${server.port}`];
