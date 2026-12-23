@@ -36,6 +36,54 @@
         </screenshot>
     </screenshots>
     <releases>
+        <release version="1.15.0" date="2026-12-23">
+            <description>
+                <p>Highlights</p>
+                <p>File explorer</p>
+                <ul>
+                    <li>The local and remote side can be swapped: open &quot;Show on this side&quot; from the Local or Remote label, or use the switch in the user interface settings. This is a precursor to the full freedom side selection ticket.</li>
+                    <li>The view mode (table, icons, tiles) is stored per side and no longer belongs to a layout. It can also be set in the settings.</li>
+                    <li>Rename and Delete moved up in the context menu, and the Delete icon is red.</li>
+                </ul>
+                <p>FTP</p>
+                <ul>
+                    <li>FTP sessions have a new setting &quot;File Name Character Set&quot; for servers that do not use UTF-8: Windows-125x, ISO-8859-x and Shift-JIS.</li>
+                    <li>FTPS uploads to IIS no longer hang at the end of each file.</li>
+                    <li>Cancelling, seeking or pausing an FTPS transfer no longer loses the login on ProFTPD.</li>
+                </ul>
+                <p>Settings</p>
+                <ul>
+                    <li>Fixed several ways in which saved settings were lost or overwritten, for example after an invalid number, when removing an option group or when the settings file cannot be read.</li>
+                    <li>File permissions are shown in octal.</li>
+                    <li>The language selection shows flags.</li>
+                </ul>
+                <p>Terminal and editor</p>
+                <ul>
+                    <li>Endless terminal output no longer floods the page.</li>
+                    <li>A narrow editor moves encoding and language into a menu instead of hiding the language.</li>
+                </ul>
+                <p>What&apos;s Changed</p>
+                <ul>
+                    <li>Keep the file grid view mode out of the layout by @5cript in #331</li>
+                    <li>Add flow control for terminal output by @5cript in #332</li>
+                    <li>Fold the editor bar&apos;s encoding and language into a menu when narrow by @5cript in #334</li>
+                    <li>Add swapping of the local and remote side in the file explorer by @5cript in #335</li>
+                    <li>Show flags in the language selection by @5cript in #336</li>
+                    <li>Reorder the file explorer&apos;s context menu by @5cript in #337</li>
+                    <li>Fix settings getting lost or overwritten by @5cript in #338</li>
+                    <li>Fix lost FTPS logins after cancelled transfers on ProFTPD by @5cript in #339</li>
+                    <li>Keep death tests from leaving core dumps on Linux by @5cript in #340</li>
+                    <li>Add a file name character set for FTP sessions by @5cript in #341</li>
+                    <li>Fix FTPS uploads to IIS hanging at the end of each file by @5cript in #342</li>
+                </ul>
+                <p>
+                    
+                    <em>Full Changelog</em>
+                    : v1.14.0…v1.15.0
+                </p>
+            </description>
+            <url type="details">https://github.com/5cript/nui-sftp/releases/tag/v1.15.0</url>
+        </release>
         <release version="1.14.0" date="2026-12-20">
             <description>
                 <p>What&apos;s Changed</p>
