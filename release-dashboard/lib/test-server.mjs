@@ -192,8 +192,10 @@ const testProfile = (base, server, sessionName, { sshDirectory, separator }) => 
         terminalOptions: {},
         termios: { controlFlags: {}, inputFlags: {}, localFlags: {}, outputFlags: {} },
     };
+    // The smoke test finds buttons and tabs by their English texts.
+    const localizationOptions = { ...base.localizationOptions, languageCode: "en_US" };
     return {
-        persistence: `${JSON.stringify({ ...base, sessions: { [sessionName]: session } }, null, 4)}\n`,
+        persistence: `${JSON.stringify({ ...base, localizationOptions, sessions: { [sessionName]: session } }, null, 4)}\n`,
         sshFiles: {
             [clientKeyName]: `${server.clientPrivateKey}\n`,
             [`${clientKeyName}.pub`]: `${server.clientPublicKey}\n`,
