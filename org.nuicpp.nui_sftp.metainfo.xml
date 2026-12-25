@@ -36,6 +36,30 @@
         </screenshot>
     </screenshots>
     <releases>
+        <release version="1.16.0" date="2026-12-25">
+            <description>
+                <p>What&apos;s Changed</p>
+                <ul>
+                    <li>Fix wrong English and German interface texts by @5cript in #343</li>
+                    <li>Add scripts that run an IIS FTP test server in a VM by @5cript in #345</li>
+                    <li>Add ten AI translated interface languages by @5cript in #344</li>
+                    <li>Fix FTP uploads writing blocks out of order or leaving them out by @5cript in #346</li>
+                    <li>Fix FTP client bugs that show with IIS by @5cript in #349</li>
+                    <li>Reduce terminal logging by @5cript in #347</li>
+                    <li>Find the terminal&apos;s tab by its id in the system tests by @5cript in #348</li>
+                    <li>Put the version into log file names and wipe old logs by @5cript in #350</li>
+                    <li>Leave sanitizer tests out of CI, run shell tests in parallel by @5cript in #352</li>
+                    <li>Death tests no longer leave core dumps on Linux by @5cript in #351</li>
+                    <li>Fix FTP deletes emptying the targets of links on IIS by @5cript in #353</li>
+                </ul>
+                <p>
+                    
+                    <em>Full Changelog</em>
+                    : v1.15.0…v1.16.0
+                </p>
+            </description>
+            <url type="details">https://github.com/5cript/nui-sftp/releases/tag/v1.16.0</url>
+        </release>
         <release version="1.15.0" date="2026-12-23">
             <description>
                 <p>Highlights</p>

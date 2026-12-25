@@ -73,8 +73,8 @@ modules:
       - cp -r * /app/frontend
     sources:
       - type: archive
-        url: https://github.com/5cript/nui-sftp/releases/download/v1.15.0/nui-sftp-linux-frontend_1.15.0.tar.gz
-        sha256: 56ff43347538a242f8d1142f272dca9d41eca92f8d24c07a079661c6059f6b6c
+        url: https://github.com/5cript/nui-sftp/releases/download/v1.16.0/nui-sftp-linux-frontend_1.16.0.tar.gz
+        sha256: 35005f88cc92bd9215381a96fb76ccb840cdd9a9c41ee754cb145e3b1d3013ab
 
   - name: nui-sftp
     buildsystem: cmake-ninja
@@ -109,7 +109,7 @@ modules:
       - -DJSON_Diagnostics=ON
       - -DNUI_BROWSER_ENGINE=cef
       - -DNUI_SFTP_FLATPAK=ON
-      - -DFORCED_PROJECT_VERSION=1.15.0
+      - -DFORCED_PROJECT_VERSION=1.16.0
     post-install:
       - OMIT_FRONTEND=true BUILD_DIRECTORY="$(pwd)" ../scripts/deploy.sh
       # Rename the desktop Icon= entry to the reverse-DNS app id used by Flatpak.
@@ -128,8 +128,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/5cript/nui-sftp
-        tag: v1.15.0
-        commit: 7b25cdb0f1dde35cacbf4a82e0671694ad0dc0c0
+        tag: v1.16.0
+        commit: 4e05006b007eaa7f5ab1d855ae174b832740cd4f
       - type: git
         url: https://github.com/5cript/nui-sftp-deploy
         tag: flatpak/1.1.0_1
