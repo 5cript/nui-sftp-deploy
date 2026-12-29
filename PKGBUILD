@@ -24,6 +24,11 @@ depends=(
     zstd
     xz
     glib2
+    glibc
+    libgcc
+    libstdc++
+    openssl
+    sqlite
     # Libraries of the bundled libcef.so
     alsa-lib
     at-spi2-core
